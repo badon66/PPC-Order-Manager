@@ -135,6 +135,9 @@ input[type="checkbox"], input[type="radio"] {
   --breakpoint-4xl: 160rem;
 }
 
+/* ---- USD / CAD on Keenan's factory balance (components/factory/currency-switch.tsx) ---- */
+[data-cur="usd"] .cur-cad, [data-cur="cad"] .cur-usd { display: none; }
+
 /* ---- Notes pinned on the sheets (components/sheet-notes.tsx) ---- */
 body.ppc-note-picking, body.ppc-note-picking * { cursor: crosshair !important; }
 body.ppc-note-picking [data-notes-ui], body.ppc-note-picking [data-notes-ui] * { cursor: auto !important; }

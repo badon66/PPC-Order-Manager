@@ -545,8 +545,11 @@ sections (`flex-col lg:flex-row`), never beside them. Check new pages at 390px.
   included, extra shipping excluded; a flag at `factoryFlagAt` USD either
   way; items with no rate are listed and left out — then only a cost BELOW
   the priced part can flag), profit (`profitOf`, needs `usdToCad`), and the
-  USD/CAD switch (`?cur=cad`). Rates, flag amount and exchange rate are in
-  Settings. A test walks `src/app/factory` and fails if anything there
+  USD/CAD switch (`CurrencySwitch`: instant — the page renders every
+  amount in both currencies and the switch flips `data-cur`; the choice is
+  kept in the `ppc_cur` cookie and the rate can be typed right there). The
+  factory's pages are USD always and never read that cookie. Rates, flag
+  amount and exchange rate are also in Settings. A test walks `src/app/factory` and fails if anything there
   imports `balance.ts`, pricing, or the check.
 - **Not built yet (the plan's later steps):** the click-to-outline question
   with a saved picture and replies; a note on every selection with "push to

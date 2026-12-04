@@ -1,10 +1,12 @@
 import Link from 'next/link';
+import { cookies } from 'next/headers';
 import { loadFactoryBalance } from '@/lib/factory/balance';
 import { inCurrency, usd, type JobPayment } from '@/lib/factory/money';
 import { FACTORY_STEP_LABEL } from '@/lib/factory/steps';
 import { formatShort, formatTimestamp } from '@/lib/dates';
 import { CostCheckNote } from '@/components/factory/money-summary';
 import { SendMoneyForm, UndoPayment } from '@/components/factory/send-money';
+import { CurrencySwitch } from '@/components/factory/currency-switch';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,12 +18,17 @@ export const dynamic = 'force-dynamic';
  * dashboard; the cost check against the standard rates and the profit column
  * exist only here and on the order page.
  */
-export default async function BalancePage({ searchParams }: { searchParams: Promise<{ cur?: string }> }) {
-  const { cur: curRaw } = await searchParams;
-  const { rows, totals, settings } = await loadFactoryBalance();
+export default async function BalancePage() {
+  const [{ rows, totals, settings }, jar] = await Promise.all([loadFactoryBalance(), cookies()]);
   const rate = settings.usdToCad;
-  const cur: 'usd' | 'cad' = curRaw === 'cad' && rate ? 'cad' : 'usd';
-  const show = (cents: number) => inCurrency(cents, cur, rate);
+  // How he left it last time. The switch itself is instant — both currencies are in the page.
+  const cur: 'usd' | 'cad' = jar.get('ppc_cur')?.value === 'cad' && rate ? 'cad' : 'usd';
+  const show = (cents: number) => (
+    <>
+      <span className="cur-usd">{inCurrency(cents, 'usd', rate)}</span>
+      {rate && <span className="cur-cad">{inCurrency(cents, 'cad', rate)}</span>}
+    </>
+  );
 
   // Open: still being made, or money still moving on it. The rest (shipped and square, or old jobs never costed) folds away.
   const isOpen = (r: (typeof rows)[number]) => !r.card.done || r.card.money.balance !== 0;
@@ -87,24 +94,14 @@ export default async function BalancePage({ searchParams }: { searchParams: Prom
     </div>
   );
 
-  const pill = (active: boolean) =>
-    `rounded-lg px-3 py-1.5 text-xs font-bold ${active ? 'bg-ppc-gold text-black' : 'border border-line text-muted hover:text-ppc-gold'}`;
-
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" data-cur={cur}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">Factory balance</h1>
           <p className="text-sm text-muted">What you owe the factory. They see the cost, paid and owed numbers too — never your prices or profit.</p>
         </div>
-        <div className="flex items-center gap-1.5">
-          <Link href="/balance" className={pill(cur === 'usd')}>USD</Link>
-          {rate ? (
-            <Link href="/balance?cur=cad" className={pill(cur === 'cad')}>CAD</Link>
-          ) : (
-            <Link href="/settings" className="text-xs font-semibold text-muted hover:text-ppc-gold">Set the exchange rate to see CAD →</Link>
-          )}
-        </div>
+        <CurrencySwitch initial={cur} rate={rate} />
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">
@@ -116,13 +113,13 @@ export default async function BalancePage({ searchParams }: { searchParams: Prom
         <div className="rounded-xl border border-line bg-surface p-4">
           <p className="text-xs font-bold uppercase tracking-wide text-muted">Total outstanding</p>
           <p className="mt-1 text-3xl font-bold tabular-nums">{show(totals.outstanding)}</p>
-          <p className="mt-1 text-xs text-muted">Everything not yet paid on every job{totals.credit > 0 ? `, after ${show(totals.credit)} paid ahead` : ''}.</p>
+          <p className="mt-1 text-xs text-muted">Everything not yet paid on every job{totals.credit > 0 && <>, after {show(totals.credit)} paid ahead</>}.</p>
         </div>
         <div className="rounded-xl border border-line bg-surface p-4">
           <p className="text-xs font-bold uppercase tracking-wide text-muted">Paid so far</p>
           <p className="mt-1 text-3xl font-bold tabular-nums">{show(totals.paid)}</p>
           <p className="mt-1 text-xs text-muted">
-            {cur === 'cad' && rate ? `Converted at 1 USD = ${rate} CAD (Settings). ` : ''}
+            {rate && <span className="cur-cad">Converted at 1 USD = {rate} CAD. </span>}
             {uncosted > 0 ? `${uncosted} open job${uncosted === 1 ? ' has' : 's have'} no cost yet. ` : ''}
             {flagged > 0 ? `${flagged} cost${flagged === 1 ? '' : 's'} flagged.` : ''}
           </p>

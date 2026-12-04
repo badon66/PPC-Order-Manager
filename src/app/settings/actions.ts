@@ -33,3 +33,18 @@ export async function saveSettingsAction(formData: FormData): Promise<void> {
   revalidatePath('/settings');
   revalidatePath('/balance');
 }
+
+/** Just the USD → CAD rate, from the switch on the factory balance page. */
+export async function saveExchangeRate(raw: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  await requireRole('staff');
+  const actor = await currentActor();
+  const v = String(raw ?? '').replace(/[$,\s]/g, '');
+  const rate = /^\d(\.\d{1,4})?$/.test(v) ? Number(v) : NaN;
+  // Same bounds as healSettings: outside 0.5–3 is a typo, not an exchange rate.
+  if (!(rate >= 0.5 && rate <= 3)) return { ok: false, error: 'Enter what 1 US dollar is in Canadian dollars, like 1.40.' };
+  const s = await repo.getSettings();
+  await repo.saveSettings({ ...s, usdToCad: rate }, actor);
+  revalidatePath('/settings');
+  revalidatePath('/balance');
+  return { ok: true };
+}
