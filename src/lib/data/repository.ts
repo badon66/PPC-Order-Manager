@@ -3,7 +3,7 @@ import type {
   Contact, CustomerEmailRecord, KeeperJersey, Order, OrderAsset, RosterEntry, RosterVersion, RouteVariant, SheetComment, CustomBrandingItem, SubmittedContact,
 } from '@/lib/types';
 import type { RosterVersionSummary } from '@/lib/roster-versions';
-import type { NoteAnchor, NoteFrom, PageNote } from '@/lib/page-notes';
+import type { ArchiveReason, NoteAnchor, NoteFrom, PageNote } from '@/lib/page-notes';
 import type { TimelineStep } from './timeline';
 
 /**
@@ -271,6 +271,8 @@ export interface Repository {
   useRoster(orderId: string, rosterId: string, actor: Actor): Promise<void>;
   /** Delete a roster that isn't in use, rows and all. */
   deleteRoster(orderId: string, rosterId: string, actor: Actor): Promise<void>;
+  /** Put a roster aside (or bring it back). Its rows are kept. The roster in use can't be archived. */
+  setRosterArchived(orderId: string, rosterId: string, archived: boolean, actor: Actor): Promise<void>;
   /** One roster's rows, in use or not. Null when the order or roster doesn't exist. */
   getRosterRows(orderId: string, rosterId: string): Promise<RosterEntry[] | null>;
   /**
@@ -381,12 +383,14 @@ export interface Repository {
   pageNotesByToken(via: { sheet: NoteFrom; token: string }): Promise<PageNote[]>;
   /** Every note on an order, both sheets — Keenan's order page. */
   pageNotes(orderId: string): Promise<PageNote[]>;
-  setPageNoteArchived(orderId: string, noteId: string, archived: boolean, actor: Actor): Promise<void>;
+  setPageNoteArchived(orderId: string, noteId: string, archived: boolean, actor: Actor, reason?: ArchiveReason | ''): Promise<void>;
   /** Open notes per order id, for the board. */
   openPageNoteCounts(): Promise<Record<string, number>>;
 
   /** Turn a team's submission down: nothing of it reaches the order. */
   declineSubmission(submissionId: string, reason: string, actor: Actor): Promise<void>;
+  /** Put a team submission aside (or bring it back). Never deletes it; nothing of an archived one can be accepted. */
+  setSubmissionArchived(submissionId: string, archived: boolean, actor: Actor): Promise<void>;
   /** One update email went out: remember it on the order and in the history. */
   recordCustomerEmail(orderId: string, record: CustomerEmailRecord, actor: Actor): Promise<void>;
 
@@ -401,6 +405,9 @@ export interface Repository {
   /** Append history entries as they are (ids and times already set). The factory's moves are only ever this. */
   appendLog(entries: ChangeLogEntry[]): Promise<void>;
   /** The factory door's lockout state (lib/factory/gate.ts) — raw; heal it before use. */
+  /** The Finances tab's hand-typed old orders (lib/finance.ts). One row, read whole. */
+  getFinanceLedger(): Promise<unknown>;
+  saveFinanceLedger(ledger: unknown): Promise<void>;
   getFactoryGate(): Promise<unknown>;
   saveFactoryGate(state: unknown): Promise<void>;
 

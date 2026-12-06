@@ -1,4 +1,5 @@
 import type { ChangeLogEntry } from './types';
+import { parseJson, type NoteOutcome, type NoteProposal } from './note-proposals';
 
 /**
  * Notes pinned on the sheets (Keenan, 2026-11-09).
@@ -21,6 +22,11 @@ import type { ChangeLogEntry } from './types';
 
 export type NoteFrom = 'team' | 'factory';
 
+export const ARCHIVE_REASONS = ['done', 'ignored'] as const;
+export type ArchiveReason = (typeof ARCHIVE_REASONS)[number];
+export const ARCHIVE_REASON_LABEL: Record<ArchiveReason, string> = { done: 'You made the change', ignored: 'Ignored — no change made' };
+export const isArchiveReason = (v: unknown): v is ArchiveReason => (ARCHIVE_REASONS as readonly unknown[]).includes(v);
+
 export interface NoteAnchor {
   /** What was clicked, as the page marks it (`asset:<id>`, `roster:<id>`, `field:Jersey Type`…). '' when nothing marked. */
   key: string;
@@ -40,6 +46,19 @@ export interface PageNote {
   at: string;
   /** When Keenan archived it; null while it's open. */
   archivedAt: string | null;
+  /** What Keenan said when he archived it: he made the change himself, or chose to leave it. '' on notes archived before this was asked. KEENAN ONLY. */
+  archiveReason?: ArchiveReason | '';
+  /** When Keenan approved what to do about it (lib/note-proposals.ts). Approved wins over archived. */
+  approvedAt?: string | null;
+  /** What approving it wrote on the sheets and changed on the order. */
+  outcome?: NoteOutcome | null;
+  /** The latest proposal for it — the AI's, or revised. KEENAN ONLY: stripped before a sheet gets the note. */
+  proposal?: NoteProposal | null;
+}
+
+/** A note as the sheet that sent it may see it: no proposal, no detail of what changed. */
+export function noteForSheet(n: PageNote): PageNote {
+  return { id: n.id, from: n.from, where: n.where, text: n.text, at: n.at, archivedAt: n.archivedAt, approvedAt: n.approvedAt ?? null };
 }
 
 export const NOTE_MAX_TEXT = 1000;
@@ -62,7 +81,7 @@ export function cleanNoteInput(raw: unknown): { where: NoteAnchor; text: string 
     text,
     where: {
       // Only the shapes the sheets mark; anything else is dropped rather than stored.
-      key: /^(section|field|roster|asset|spare|item):[\w .:#&'/()+-]{0,110}$/.test(key) ? key : '',
+      key: /^(section|field|roster|asset|spare|item|stat|set|totals|build|addon|branding|numbers|captain|notes):[\w .:#&'/()+-]{0,110}$/.test(key) ? key : '',
       label: clip(w.label, NOTE_MAX_LABEL),
       section: clip(w.section, 80),
       quote: clip(w.quote, NOTE_MAX_QUOTE),
@@ -79,14 +98,28 @@ export function pageNotesOf(history: ChangeLogEntry[]): PageNote[] {
       notes.set(h.note.id, { ...h.note, archivedAt: null });
     } else if (h.action === 'page_note_archived' && h.field && notes.has(h.field)) {
       notes.get(h.field)!.archivedAt = h.at;
+      notes.get(h.field)!.archiveReason = isArchiveReason(h.toValue) ? h.toValue : '';
     } else if (h.action === 'page_note_restored' && h.field && notes.has(h.field)) {
       notes.get(h.field)!.archivedAt = null;
+      notes.get(h.field)!.archiveReason = '';
+    } else if (h.action === 'page_note_proposal' && h.field && notes.has(h.field)) {
+      notes.get(h.field)!.proposal = parseJson<NoteProposal>(h.toValue);
+    } else if (h.action === 'page_note_approved' && h.field && notes.has(h.field)) {
+      const n = notes.get(h.field)!;
+      // The first approval stands: a second press, or a second tab, changes nothing.
+      if (!n.approvedAt) {
+        n.approvedAt = h.at;
+        n.outcome = parseJson<NoteOutcome>(h.toValue);
+      }
     }
   }
   return [...notes.values()];
 }
 
-export const NOTE_ACTIONS = ['page_note', 'page_note_archived', 'page_note_restored'] as const;
+export const NOTE_ACTIONS = ['page_note', 'page_note_archived', 'page_note_restored', 'page_note_proposal', 'page_note_approved'] as const;
+
+/** Waiting on Keenan: not approved, not archived. */
+export const isOpenNote = (n: PageNote) => !n.archivedAt && !n.approvedAt;
 
 /** Open notes per order, for the board's badge. */
 export function openNoteCounts(entries: ChangeLogEntry[]): Record<string, number> {
@@ -98,7 +131,7 @@ export function openNoteCounts(entries: ChangeLogEntry[]): Record<string, number
   }
   const out: Record<string, number> = {};
   for (const [orderId, list] of byOrder) {
-    const open = pageNotesOf(list).filter((n) => !n.archivedAt).length;
+    const open = pageNotesOf(list).filter(isOpenNote).length;
     if (open) out[orderId] = open;
   }
   return out;

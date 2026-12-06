@@ -15,6 +15,7 @@ import { cleanAnalysis, cleanDecisions } from '@/lib/roster-import/validate';
 import { readByAi } from '@/lib/roster-import/types';
 import { rosterLabel } from '@/lib/roster-versions';
 import { cleanSectionComments } from '@/lib/data/logic';
+import { isArchiveReason } from '@/lib/page-notes';
 
 /**
  * Every mutation goes through a server action. Authorization is checked here,
@@ -436,6 +437,32 @@ export async function acceptClientSubmission(submissionId: string, orderId: stri
 }
 
 /**
+ * Put a team's submission aside, or bring it back (Keenan, 2026-12-03). It is
+ * never deleted and the team is told nothing — for the roster they sent
+ * before the one that's actually wanted. Stamped with the time.
+ */
+export async function setClientSubmissionArchived(submissionId: string, orderId: string, archived: boolean) {
+  await requireRole('staff');
+  const actor = await currentActor();
+  await repo.setSubmissionArchived(submissionId, Boolean(archived), actor);
+  revalidatePath(`/orders/${orderId}`);
+  revalidatePath('/orders');
+}
+
+/** Put a roster aside, or bring it back. Its rows are kept. The roster in use can't be archived. */
+export async function setRosterVersionArchived(orderId: string, rosterId: string, archived: boolean): Promise<SaveResult> {
+  await requireRole('staff');
+  const actor = await currentActor();
+  try {
+    await repo.setRosterArchived(orderId, rosterId, Boolean(archived), actor);
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+  revalidatePath(`/orders/${orderId}`);
+  return { ok: true };
+}
+
+/**
  * Turn a team's submission down (Keenan, 2026-11-09). Nothing of it reaches
  * the order; their form starts from the order again and shows the reason.
  */
@@ -447,10 +474,11 @@ export async function declineClientSubmission(submissionId: string, orderId: str
 }
 
 /** Archive (or bring back) a note from the team's or factory's sheet. */
-export async function setSheetNoteArchived(orderId: string, noteId: string, archived: boolean) {
+export async function setSheetNoteArchived(orderId: string, noteId: string, archived: boolean, reason: string = '') {
   await requireRole('staff');
   const actor = await currentActor();
-  await repo.setPageNoteArchived(orderId, noteId, archived, actor);
+  // Archiving says what happened: the change was made by hand, or it was left alone.
+  await repo.setPageNoteArchived(orderId, noteId, archived, actor, archived && isArchiveReason(reason) ? reason : '');
   revalidatePath(`/orders/${orderId}`);
   revalidatePath('/orders');
 }

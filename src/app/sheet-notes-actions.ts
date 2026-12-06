@@ -2,9 +2,11 @@
 
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
+import { after } from 'next/server';
 import { repo } from '@/lib/data';
 import { cleanNoteInput, type PageNote } from '@/lib/page-notes';
 import { notifyNewNote } from '@/lib/note-notify';
+import { proposeForNote } from '@/lib/note-ai';
 import { FACTORY_COOKIE, SESSION_COOKIE, isValidFactorySession, isValidSession } from '@/lib/session';
 
 /**
@@ -22,6 +24,9 @@ async function save(sheet: 'team' | 'factory', token: string, raw: unknown): Pro
   const saved = await repo.addPageNote({ sheet, token: String(token ?? '') }, input);
   if (!saved) return { ok: false, error: "That note couldn't be saved. Reload the page and try again." };
   await notifyNewNote(saved.orderId, saved.teamName, saved.note);
+  // The AI reads the note AFTER the sender has their answer: they never wait on it, and a
+  // failure only means Keenan presses "Ask the AI" himself (lib/note-ai.ts never throws).
+  after(() => proposeForNote(saved.orderId, saved.note.id).then(() => undefined));
   revalidatePath(`/orders/${saved.orderId}`);
   return { ok: true, note: saved.note };
 }

@@ -41,7 +41,9 @@ import { DateLadder, StageNow, StageTrack } from '@/components/stage-track';
 import { today } from '@/lib/dates';
 import type { AssetRole } from '@/lib/types';
 import { SheetNotesInbox } from '@/components/sheet-notes-inbox';
-import { pageNotesOf } from '@/lib/page-notes';
+import { isOpenNote, pageNotesOf } from '@/lib/page-notes';
+import { isPendingSubmission } from '@/lib/data/logic';
+import { viewChange } from '@/lib/note-proposals';
 import { sizeLabel } from '@/lib/constants';
 import { FactoryAdminPanel } from '@/components/factory/admin-panel';
 import { factoryActivityOf, isFactoryJob } from '@/lib/factory/steps';
@@ -151,7 +153,11 @@ export default async function OrderDetail({ params }: { params: Promise<{ id: st
   const factory = factoryActivityOf(history);
   // What this job costs at the factory and what's been paid — Keenan's eyes only.
   const factoryMoney = factoryLink ? balanceRowOf(order, jobCardOf(order, roster, history), settings) : null;
-  const openSheetNotes = sheetNotes.filter((n) => !n.archivedAt).length;
+  const openSheetNotes = sheetNotes.filter(isOpenNote).length;
+  // Each open note's proposed changes, read against the order as it is right now.
+  const noteViews = Object.fromEntries(
+    sheetNotes.filter(isOpenNote).map((n) => [n.id, (n.proposal?.changes ?? []).map((c) => viewChange(c, order, roster))]),
+  );
   // Same stage-page links the customer's own timeline points at — see
   // stagePagePaths in stage-pages.ts. Without these the compact timeline here
   // renders with no links at all, even on the current step.
@@ -162,7 +168,7 @@ export default async function OrderDetail({ params }: { params: Promise<{ id: st
   const finishedPhotos = assets.filter((a) => a.role === 'finished_photo');
   const showPhotos = STATUS_META[order.status].order >= STATUS_META.waiting_for_final_approval.order;
   const preview = mailInputFor(order, history, settings, BASE_URL, {});
-  const pendingSubs = submissions.filter((s) => !s.acceptedAt && !s.declinedAt);
+  const pendingSubs = submissions.filter(isPendingSubmission);
   // Tracking only exists once there's a parcel. Same threshold the editable
   // control uses — see OperationalControls.
   const showTracking = STATUS_META[order.status].order >= STATUS_META.in_production.order;
@@ -221,7 +227,7 @@ export default async function OrderDetail({ params }: { params: Promise<{ id: st
         id="sheet-notes"
         title={`Notes on the sheets${openSheetNotes ? ` (${openSheetNotes} open)` : ''}`}
       >
-        <SheetNotesInbox orderId={order.id} notes={sheetNotes} shareUrl={shareLink} factoryUrl={factoryLink} />
+        <SheetNotesInbox orderId={order.id} notes={sheetNotes} views={noteViews} linesOnSheet={(order.approvedNotes ?? []).map((n) => n.noteId)} shareUrl={shareLink} factoryUrl={factoryLink} />
       </Section>
 
       {/*

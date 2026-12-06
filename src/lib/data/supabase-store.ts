@@ -12,12 +12,12 @@ import {
   approvalLogEntry, assertSectionsOpen, buildSubmission, healOrder, healRosterEntry, healSettings, healSubmission, logEntry, matchesSearch, planAcceptance, planRosterRead, factoryViewOf, publicViewOf, rosterLinkView, submissionLogEntries, updateLogEntries, stampCompletion,
 } from './logic';
 import {
-  activeRosterIdOf, activeRows, listRosters, planDeleteRoster, planNewRoster, planUseRoster, rosterLabel, rowsOfRoster,
+  activeRosterIdOf, activeRows, listRosters, planArchiveRoster, planDeleteRoster, planNewRoster, planUseRoster, rosterLabel, rowsOfRoster,
 } from '@/lib/roster-versions';
 import { today } from '@/lib/dates';
 import { healCallList, healCallLog, healCallSession, healContact } from './sales-logic';
-import { NOTE_ACTIONS, NOTE_MAX_PER_SHEET, openNoteCounts, pageNotesOf } from '@/lib/page-notes';
-import { declineEntry, noteArchiveEntry, pageNoteEntry } from './logic';
+import { NOTE_ACTIONS, NOTE_MAX_PER_SHEET, noteForSheet, openNoteCounts, pageNotesOf } from '@/lib/page-notes';
+import { declineEntry, isPendingSubmission, noteArchiveEntry, pageNoteEntry, submissionArchiveEntry } from './logic';
 
 /**
  * Postgres-backed store, for the hosted app.
@@ -443,6 +443,23 @@ export const supabaseStore: Repository = {
     ]);
   },
 
+  async setRosterArchived(orderId, rosterId, archived, actor) {
+    const o = await orderById(orderId);
+    if (!o) throw new Error(`Order ${orderId} not found`);
+    const now = new Date().toISOString();
+    const plan = planArchiveRoster(o, await rosterOf(orderId), rosterId, archived ? now : null);
+    if (!plan.ok) throw new Error(plan.error);
+    // One write, to the order's list. No roster row is touched.
+    await putOrder({ ...o, rosters: plan.rosters, updatedAt: now });
+    await appendHistory([
+      logEntry({
+        orderId, action: 'roster_changed',
+        summary: archived ? `${plan.label} archived (${plan.rows} players kept)` : `${plan.label} brought back`,
+        actorEmail: actor.email, actorName: actor.name,
+      }),
+    ]);
+  },
+
   async getRosterRows(orderId, rosterId) {
     const o = await orderById(orderId);
     if (!o) return null;
@@ -586,7 +603,8 @@ export const supabaseStore: Repository = {
     if (!found.data) return;
 
     const s = healSubmission((found.data as Row<ClientRosterSubmission>).data);
-    if (s.acceptedAt || s.declinedAt) return;
+    // Declined or put aside: it can't be accepted (bring an archived one back first).
+    if (!isPendingSubmission(s)) return;
 
     const order = await orderById(s.orderId, true);
     if (!order) return;
@@ -667,15 +685,15 @@ export const supabaseStore: Repository = {
   async pageNotesByToken(via) {
     const o = await orderByToken(via.sheet === 'team' ? 'share_token' : 'factory_token', via.token);
     if (!o) return [];
-    return pageNotesOf(await noteEntriesOf(o.id)).filter((n) => n.from === via.sheet);
+    return pageNotesOf(await noteEntriesOf(o.id)).filter((n) => n.from === via.sheet).map(noteForSheet);
   },
 
   async pageNotes(orderId) {
     return pageNotesOf(await noteEntriesOf(orderId));
   },
 
-  async setPageNoteArchived(orderId, noteId, archived, actor) {
-    await appendHistory([noteArchiveEntry(orderId, noteId, archived, actor)]);
+  async setPageNoteArchived(orderId, noteId, archived, actor, reason = '') {
+    await appendHistory([noteArchiveEntry(orderId, noteId, archived, actor, reason)]);
   },
 
   async openPageNoteCounts() {
@@ -686,13 +704,26 @@ export const supabaseStore: Repository = {
     return openNoteCounts(rows<ChangeLogEntry>(unwrap(res, 'load sheet notes')));
   },
 
+  async setSubmissionArchived(submissionId, archived, actor) {
+    const found = await supabase()
+      .from(SUBMISSIONS).select('id, data').eq('id', submissionId).maybeSingle();
+    if (found.error) throw new Error(`find submission: ${found.error.message}`);
+    if (!found.data) return;
+    const s = healSubmission((found.data as Row<ClientRosterSubmission>).data);
+    if (Boolean(s.archivedAt) === archived) return;
+    s.archivedAt = archived ? new Date().toISOString() : null;
+    const res = await supabase().from(SUBMISSIONS).update({ data: s }).eq('id', submissionId);
+    if (res.error) throw new Error(`archive submission: ${res.error.message}`);
+    await appendHistory([submissionArchiveEntry(s, archived, actor)]);
+  },
+
   async declineSubmission(submissionId, reason, actor) {
     const found = await supabase()
       .from(SUBMISSIONS).select('id, data').eq('id', submissionId).maybeSingle();
     if (found.error) throw new Error(`find submission: ${found.error.message}`);
     if (!found.data) return;
     const s = healSubmission((found.data as Row<ClientRosterSubmission>).data);
-    if (s.acceptedAt || s.declinedAt) return;
+    if (!isPendingSubmission(s)) return;
     s.declinedAt = new Date().toISOString();
     s.declineReason = reason;
     const res = await supabase().from(SUBMISSIONS).update({ data: s }).eq('id', submissionId);
@@ -750,6 +781,17 @@ export const supabaseStore: Repository = {
 
   async appendLog(entries) {
     await appendHistory(entries);
+  },
+
+  async getFinanceLedger() {
+    const res = await supabase().from(SETTINGS).select('data').eq('id', 'finance-ledger').maybeSingle();
+    if (res.error) throw new Error(`load finance ledger: ${res.error.message}`);
+    return res.data?.data ?? null;
+  },
+
+  async saveFinanceLedger(ledger) {
+    const res = await supabase().from(SETTINGS).upsert({ id: 'finance-ledger', data: ledger });
+    if (res.error) throw new Error(`save finance ledger: ${res.error.message}`);
   },
 
   async getFactoryGate() {

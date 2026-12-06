@@ -65,8 +65,8 @@ export function SectionComments({
   if (!mine.length) return null;
   return (
     <div className="mb-4 space-y-2">
-      {mine.map((c) => (
-        <div key={c.section} className="rounded-lg border-l-4 border-ppc-gold bg-ppc-gold/10 px-3 py-2">
+      {mine.map((c, i) => (
+        <div key={`${c.section}-${c.noteId ?? i}`} className="rounded-lg border-l-4 border-ppc-gold bg-ppc-gold/10 px-3 py-2" data-note-key={`item:${c.noteId ?? `${c.section}-${i}`}`} data-note-label={`Note: ${c.text.slice(0, 50)}`}>
           {COMMENT_SECTIONS[c.section] !== sheetTitle && (
             <p className="text-[0.7rem] font-bold uppercase tracking-wide text-ppc-gold">{COMMENT_SECTIONS[c.section]}</p>
           )}

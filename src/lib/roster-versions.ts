@@ -113,6 +113,7 @@ function stored(v: RosterVersionSummary): RosterVersion {
     submissionId: v.submissionId, createdAt: v.createdAt, note: v.note,
   };
   if (v.fileUrl) out.fileUrl = v.fileUrl;
+  if (v.archivedAt) out.archivedAt = v.archivedAt;
   return out;
 }
 
@@ -124,7 +125,26 @@ export function planUseRoster(
 ): { ok: true; activeRosterId: string; rosters: RosterVersion[] } | { ok: false; error: string } {
   const list = listRosters(o, rows);
   if (!list.some((v) => v.id === rosterId)) return { ok: false, error: "That roster isn't on this order." };
-  return { ok: true, activeRosterId: rosterId, rosters: list.map(stored) };
+  // Putting an archived roster in use brings it back: the roster in use is never an archived one.
+  return { ok: true, activeRosterId: rosterId, rosters: list.map((v) => stored(v.id === rosterId ? { ...v, archivedAt: null } : v)) };
+}
+
+/**
+ * Put a roster aside, or bring it back (Keenan, 2026-12-03: nothing is ever
+ * deleted). Its rows stay exactly as they are. The one in use can't be
+ * archived — switch first — so the sheets never point at an archived roster.
+ */
+export function planArchiveRoster(
+  o: Pick<Order, 'rosters' | 'activeRosterId' | 'createdAt'>,
+  rows: Array<Pick<RosterEntry, 'rosterId'>>,
+  rosterId: string,
+  archivedAt: string | null,
+): { ok: true; rosters: RosterVersion[]; label: string; rows: number } | { ok: false; error: string } {
+  const list = listRosters(o, rows);
+  const target = list.find((v) => v.id === rosterId);
+  if (!target) return { ok: false, error: "That roster isn't on this order." };
+  if (archivedAt && target.inUse) return { ok: false, error: `${target.label} is the roster in use. Put another one in use first.` };
+  return { ok: true, rosters: list.map((v) => stored(v.id === rosterId ? { ...v, archivedAt } : v)), label: target.label, rows: target.rows };
 }
 
 /**

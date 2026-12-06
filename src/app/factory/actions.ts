@@ -1,6 +1,8 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { after } from 'next/server';
+import { proposeForNote } from '@/lib/note-ai';
 import { repo } from '@/lib/data';
 import { logEntry, pageNoteEntry } from '@/lib/data/logic';
 import { isCalendarDate } from '@/lib/dates';
@@ -190,5 +192,7 @@ export async function addFactoryJobNote(
   const entry = { ...pageNoteEntry(order, 'factory', input), actorName: `${actor.name} (factory)` };
   await repo.appendLog([entry]);
   await notifyNewNote(order.id, order.teamName, entry.note!);
+  const noteId = entry.note!.id;
+  after(() => proposeForNote(order.id, noteId).then(() => undefined));
   return { ok: true, note: entry.note };
 }

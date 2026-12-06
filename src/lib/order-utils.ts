@@ -637,6 +637,8 @@ export function blankOrder(): Order {
     customBrandingNotes: '',
     customBrandingItems: [],
     sectionComments: {},
+    approvedNotes: [],
+    customerPaid: null,
     specialNotes: '',
     factoryNotes: '',
     keeperJerseys: [],

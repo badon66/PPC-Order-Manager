@@ -1,6 +1,6 @@
 import { repo } from '@/lib/data';
 import { factoryViewOf } from '@/lib/data/logic';
-import { pageNotesOf, NOTE_ACTIONS } from '@/lib/page-notes';
+import { noteForSheet, pageNotesOf, NOTE_ACTIONS } from '@/lib/page-notes';
 import { today } from '@/lib/dates';
 import { jobCardOf, sortCards, type FactoryJobCard } from './board';
 import { FEED_ACTIONS } from './changes';
@@ -38,7 +38,7 @@ export async function loadFactoryJob(id: string) {
     id,
     view: factoryViewOf(bundle.order, bundle.roster, bundle.assets),
     card: jobCardOf(bundle.order, bundle.roster, history),
-    notes: pageNotesOf(history).filter((n) => n.from === 'factory'),
+    notes: pageNotesOf(history).filter((n) => n.from === 'factory').map(noteForSheet),
     today: today(),
   };
 }

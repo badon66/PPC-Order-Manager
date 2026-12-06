@@ -3,8 +3,9 @@
 import { useState, useTransition } from 'react';
 import type { ClientRosterSubmission, RosterEntry } from '@/lib/types';
 import { CLIENT_LINK_SECTION_META, type ClientLinkSections } from '@/lib/types';
-import { acceptClientSubmission, declineClientSubmission } from '@/app/orders/actions';
-import { formatShort } from '@/lib/dates';
+import { acceptClientSubmission, declineClientSubmission, setClientSubmissionArchived } from '@/app/orders/actions';
+import { formatShort, formatTimestamp } from '@/lib/dates';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CaptaincyBadge, GoalieBadge } from '@/components/captaincy';
 import { FilePreview } from '@/components/file-preview';
 import { sizeLabel } from '@/lib/constants';
@@ -34,11 +35,15 @@ export function SubmissionReview({
   signedUrls: Record<string, string>;
   currentRoster: RosterEntry[];
 }) {
-  const pending = submissions.filter((s) => !s.acceptedAt && !s.declinedAt);
-  const accepted = submissions.filter((s) => s.acceptedAt);
-  const declined = submissions.filter((s) => !s.acceptedAt && s.declinedAt);
+  // Put aside by Keenan: off every other list, whatever it was before. Never deleted.
+  const live = submissions.filter((s) => !s.archivedAt);
+  const archived = submissions.filter((s) => s.archivedAt).sort((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? ''));
+  const pending = live.filter((s) => !s.acceptedAt && !s.declinedAt);
+  const accepted = live.filter((s) => s.acceptedAt);
+  const declined = live.filter((s) => !s.acceptedAt && s.declinedAt);
   const [showAccepted, setShowAccepted] = useState(false);
   const [showDeclined, setShowDeclined] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
 
   if (submissions.length === 0) {
     return <p className="text-sm text-muted">Nothing submitted by the client yet.</p>;
@@ -90,6 +95,25 @@ export function SubmissionReview({
           )}
         </div>
       )}
+
+      {archived.length > 0 && (
+        <div>
+          <button
+            type="button"
+            onClick={() => setShowArchived((v) => !v)}
+            className="text-xs font-semibold text-muted hover:text-ppc-gold"
+          >
+            {showArchived ? '▾' : '▸'} {archived.length} archived
+          </button>
+          {showArchived && (
+            <div className="mt-2 space-y-3">
+              {archived.map((s) => (
+                <SubmissionCard key={s.id} s={s} orderId={orderId} currentRoster={currentRoster} signedUrls={signedUrls} />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -106,7 +130,8 @@ function SubmissionCard({
   signedUrls: Record<string, string>;
 }) {
   const [pending, start] = useTransition();
-  const done = Boolean(s.acceptedAt) || Boolean(s.declinedAt);
+  const done = Boolean(s.acceptedAt) || Boolean(s.declinedAt) || Boolean(s.archivedAt);
+  const [confirmArchive, setConfirmArchive] = useState(false);
   /** Decline asks for a reason first (optional) — it's shown to the team on their form. */
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState('');
@@ -133,15 +158,42 @@ function SubmissionCard({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-bold">
-            {s.declinedAt ? 'Declined' : done ? 'Accepted' : 'Waiting for review'} ·{' '}
+            {s.archivedAt ? 'Archived' : s.declinedAt ? 'Declined' : done ? 'Accepted' : 'Waiting for review'} ·{' '}
             <span className="font-normal text-muted">
               submitted {formatShort(s.submittedAt.slice(0, 10))}
             </span>
           </div>
           <div className="mt-0.5 text-xs text-muted">Asked for: {asked.join(', ') || '—'}</div>
         </div>
+        {s.archivedAt ? (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => start(() => setClientSubmissionArchived(s.id, orderId, false))}
+            className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-muted hover:border-ppc-gold/60 hover:text-ppc-gold disabled:opacity-50"
+          >
+            Bring back
+          </button>
+        ) : done ? (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => setConfirmArchive(true)}
+            className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-muted hover:border-ppc-gold/60 hover:text-ppc-gold disabled:opacity-50"
+          >
+            Archive
+          </button>
+        ) : null}
         {!done && (
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => setConfirmArchive(true)}
+              className="rounded-lg border border-line px-4 py-2 text-sm font-semibold text-muted hover:border-ppc-gold/60 hover:text-ppc-gold disabled:opacity-50"
+            >
+              Archive
+            </button>
             <button
               type="button"
               disabled={pending}
@@ -162,6 +214,38 @@ function SubmissionCard({
         )}
       </div>
 
+      {s.archivedAt && (
+        <p className="mt-2 text-xs text-muted">
+          Archived <span className="font-semibold text-foreground">{formatTimestamp(s.archivedAt)}</span>
+          {s.acceptedAt ? ' — it had been accepted; the roster it made is still on the order.' : ' — kept here, nothing from it was added to the order.'}
+        </p>
+      )}
+      {confirmArchive && (
+        <ConfirmDialog
+          title="Archive this submission?"
+          onClose={() => setConfirmArchive(false)}
+          actions={
+            <button
+              type="button"
+              onClick={() => { setConfirmArchive(false); start(() => setClientSubmissionArchived(s.id, orderId, true)); }}
+              className="rounded-lg bg-ppc-gold px-4 py-2.5 text-sm font-bold text-black hover:bg-ppc-gold-dim"
+            >
+              Yes, archive it
+            </button>
+          }
+        >
+          <p>
+            Submitted {formatShort(s.submittedAt.slice(0, 10))}
+            {s.players.length ? ` · ${s.players.length} player${s.players.length === 1 ? '' : 's'}` : ''}.
+          </p>
+          <p className="mt-2">
+            {s.acceptedAt
+              ? 'It comes off this list only. The roster it made stays on the order.'
+              : 'It comes off your review list and nothing from it reaches the order. The team is not told.'}{' '}
+            Nothing is deleted — it stays under “archived” with the time, and you can bring it back.
+          </p>
+        </ConfirmDialog>
+      )}
       {s.declinedAt && (
         <p className="mt-2 text-xs text-muted">
           Declined {formatShort(s.declinedAt.slice(0, 10))}{s.declineReason ? ` — “${s.declineReason}”` : ''}. Nothing from it was added to the order.

@@ -1,5 +1,5 @@
 import type { CalendarDate } from '@/lib/dates';
-import { NOTE_FROM_LABEL, type NoteAnchor, type NoteFrom, type PageNote } from '@/lib/page-notes';
+import { NOTE_FROM_LABEL, type ArchiveReason, type NoteAnchor, type NoteFrom, type PageNote } from '@/lib/page-notes';
 import type {
   ApprovalRecord, AppSettings, ChangeLogEntry, ClientLinkSections, ClientRosterSubmission, ExtraJersey, Order, OrderAsset, OrderStatus, RosterEntry, RosterVersion, SubmissionChange, SubmittedContact,
 } from '@/lib/types';
@@ -62,6 +62,7 @@ export function healOrder(o: Order): Order {
   o.multiPanelSocks ??= false;
   o.goaliePantReversedLogos ??= false;
   o.orderValue ??= null;
+  o.customerPaid ??= null;
   o.completedAt ??= null;
   o.paymentsReceived ??= null;
   o.sentToFactoryAt ??= null;
@@ -87,6 +88,7 @@ export function healOrder(o: Order): Order {
   o.captainAwayCQuantity ??= 0;
   o.captainAwayAQuantity ??= 0;
   o.sectionComments ??= {};
+  o.approvedNotes ??= [];
   // Not minted here: a heal runs on every read and isn't persisted, so a token
   // made here would change on every page load. createFactoryLink mints it.
   o.factoryToken ??= '';
@@ -222,15 +224,33 @@ export function pageNoteEntry(
   };
 }
 
-export function noteArchiveEntry(orderId: string, noteId: string, archived: boolean, actor: Actor): ChangeLogEntry {
+export function noteArchiveEntry(orderId: string, noteId: string, archived: boolean, actor: Actor, reason: ArchiveReason | '' = ''): ChangeLogEntry {
   return logEntry({
     orderId,
     action: archived ? 'page_note_archived' : 'page_note_restored',
     field: noteId,
-    summary: archived ? 'Sheet note archived' : 'Sheet note brought back',
+    // Why it was put aside: the change was made by hand, or it was left alone.
+    toValue: archived ? reason : '',
+    summary: archived ? `Sheet note archived${reason === 'done' ? ' — change made' : reason === 'ignored' ? ' — ignored, no change' : ''}` : 'Sheet note brought back',
     actorEmail: actor.email,
     actorName: actor.name,
   });
+}
+
+export function submissionArchiveEntry(s: Pick<ClientRosterSubmission, 'orderId' | 'revision' | 'id'>, archived: boolean, actor: Actor): ChangeLogEntry {
+  return logEntry({
+    orderId: s.orderId,
+    action: archived ? 'submission_archived' : 'submission_restored',
+    field: s.id,
+    summary: archived ? `Archived the team's submission (visit ${s.revision}) — kept, not deleted` : `Brought the team's submission back (visit ${s.revision})`,
+    actorEmail: actor.email,
+    actorName: actor.name,
+  });
+}
+
+/** Still waiting on Keenan: not accepted, not declined, not put aside. THE one rule for "pending". */
+export function isPendingSubmission(s: Pick<ClientRosterSubmission, 'acceptedAt' | 'declinedAt' | 'archivedAt'>): boolean {
+  return !s.acceptedAt && !s.declinedAt && !s.archivedAt;
 }
 
 export function declineEntry(s: Pick<ClientRosterSubmission, 'orderId' | 'revision'>, reason: string, actor: Actor): ChangeLogEntry {
@@ -895,9 +915,10 @@ export function publicViewOf(
  */
 export function pendingContactOf(submissions: ClientRosterSubmission[]): SubmittedContact | null {
   const newest = [...submissions]
-    .filter((s) => s.sections?.personalDetails && s.contact)
+    // One Keenan put aside doesn't count as their latest word.
+    .filter((s) => s.sections?.personalDetails && s.contact && !s.archivedAt)
     .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0];
-  return newest && !newest.acceptedAt && !newest.declinedAt ? newest.contact ?? null : null;
+  return newest && isPendingSubmission(newest) ? newest.contact ?? null : null;
 }
 
 /**
@@ -949,11 +970,16 @@ const SECTION_ORDER = Object.keys(COMMENT_SECTIONS) as CommentSection[];
  * The comments a sheet carries, for the audiences it may show — in the
  * order of the form, empty ones left out.
  */
-export function sheetComments(o: Pick<Order, 'sectionComments'>, audiences: CommentAudience[]): SheetComment[] {
+export function sheetComments(o: Pick<Order, 'sectionComments' | 'approvedNotes'>, audiences: CommentAudience[]): SheetComment[] {
   const all = o.sectionComments ?? {};
+  const approved = o.approvedNotes ?? [];
   return SECTION_ORDER.flatMap((section) => {
     const c = all[section];
-    return c && c.text.trim() && audiences.includes(c.audience) ? [{ section, text: c.text.trim() }] : [];
+    return [
+      ...(c && c.text.trim() && audiences.includes(c.audience) ? [{ section, text: c.text.trim() }] : []),
+      // Approved notes are for everyone who has a sheet: the customer and the factory.
+      ...approved.filter((n) => n.section === section && n.text.trim()).map((n) => ({ section, text: n.text.trim(), noteId: n.noteId })),
+    ];
   });
 }
 

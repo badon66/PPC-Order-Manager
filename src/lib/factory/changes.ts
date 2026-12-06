@@ -67,6 +67,7 @@ export const FACTORY_FIELDS: Partial<Record<keyof Order, { label: string; kind: 
   customBranding: { label: 'Custom branding', kind: 'flag' },
   customBrandingItems: { label: 'Custom branding logos', kind: 'list' },
   specialNotes: { label: 'Order notes', kind: 'text' },
+  approvedNotes: { label: 'Instructions on the sheet', kind: 'list' },
   factoryNotes: { label: 'Notes for the factory', kind: 'text' },
   designReferenceNotes: { label: 'Design reference notes', kind: 'text' },
   collarReferenceNotes: { label: 'Collar notes', kind: 'text' },
@@ -103,6 +104,9 @@ export interface FactoryChange {
   text: string;
 }
 
+/** Marks a `factory_cost` / `factory_shipping` entry Powerplay typed, not the factory. */
+export const POWERPLAY_COST = 'powerplay';
+
 /** One history entry in the factory's words, or null when it isn't theirs to see. */
 export function describeChange(h: ChangeLogEntry): string | null {
   switch (h.action) {
@@ -131,6 +135,12 @@ export function describeChange(h: ChangeLogEntry): string | null {
       return isFactoryStep(h.toValue)
         ? `Powerplay did not approve ${FACTORY_STEP_LABEL[h.toValue]}${h.fromValue ? `: “${clip(h.fromValue, 160)}”` : ''}`
         : null;
+    // A cost POWERPLAY typed (the Finances tab): the factory is told its number changed. Its own entries say nothing back to it.
+    case 'factory_cost': {
+      if (h.field !== POWERPLAY_COST) return null;
+      const to = h.toValue ? Number(h.toValue) : null;
+      return to === null ? null : `Powerplay set your cost for this job: ${usd(to)} USD${h.fromValue ? ` (was ${usd(Number(h.fromValue))})` : ''}`;
+    }
     // Powerplay's payments TO THE FACTORY — the factory's own money, the only kind it is told about.
     case 'factory_payment': {
       const cents = Number(h.toValue ?? 0);
@@ -146,7 +156,7 @@ export function describeChange(h: ChangeLogEntry): string | null {
 /** The history actions the factory's feed is built from — what to ask the store for. */
 export const FEED_ACTIONS = [
   'field_changed', 'status_changed', 'roster_changed', 'asset_added', 'asset_removed', 'asset_rotated',
-  'factory_step_approved', 'factory_step_declined', 'factory_payment', 'factory_payment_void',
+  'factory_step_approved', 'factory_step_declined', 'factory_payment', 'factory_payment_void', 'factory_cost',
 ] as const;
 
 /**

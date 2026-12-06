@@ -312,6 +312,7 @@ src/app/queue/            production queue
 src/app/share/[token]/    customer read-only view
 src/app/factory/          the manufacturer's dashboard, job pages and door (factory passcode)
 src/app/balance/          Keenan's factory balance: owed, paid, cost check, "I sent money"
+src/app/finances/         Keenan's finances: every factory order + old orders, both sides of the money
 src/lib/factory/          its rules: steps, change feed, job card + reminders, lockout
 src/app/roster/[token]/   customer roster form (revisits + change logging)
 src/app/sales/            cold calling: landing (upload, lists), contacts table, calling view
@@ -430,6 +431,56 @@ writes are `addTeamNote` (share token is the credential) and
 (`note-notify.ts`, `NOTES_EMAIL` or info@). Each sheet sees only its own
 notes; Keenan sees both on the order page (`#sheet-notes`, Archive / Bring
 back) and a 💬 count on the board card. Notes never change the order.
+
+**A note gets a proposal, and Keenan approves it** (2026-12-02;
+`lib/note-proposals.ts` pure + tested, `lib/note-ai.ts`, `app/orders/note-actions.ts`).
+Right after a note is saved (`after()` — the sender never waits) the AI
+reads it with the build and roster and stores a PROPOSAL as history
+(`page_note_proposal`, `field` = note id): the note rewritten as one clear
+line for the sheets + the section it goes in, and/or direct changes (a
+roster row's name, number, size or note; an order field on the
+`PROPOSABLE_FIELDS` allowlist), and a question when it's unsure. The AI
+decides nothing: `cleanProposal` keeps only allowlisted fields, rows that
+exist and values a field can hold — when stored AND again at approval — so no
+wording in a note can reach money, status, dates, tokens, quantities or the
+sign-off. The AI is sent no money, no contact or shipping values, no tokens
+(`noteContextOf`). Keenan's inbox (`sheet-notes-inbox.tsx`, tabs Open /
+Approved / Archived) shows the suggestion; he can edit the line, untick a
+change, DISPUTE (his words go back to the AI, which proposes again), write
+it himself with no AI, or APPROVE. `approveSheetNote` is the only thing that
+changes anything: roster via `replaceRoster`, fields via `updateOrder`, and
+the line appended to `Order.approvedNotes` (one per note; shown at the top of
+its section on BOTH sheets through `sheetComments`; the factory's feed says
+"Instructions on the sheet changed"). The approval is `page_note_approved`
+with the outcome (the line, each change before → after) — the Approved tab.
+The first approval stands. Sheets get notes through `noteForSheet`, which
+strips the proposal and outcome: a customer sees only "Approved by
+Powerplay ✓". Never put `approvedNotes` in `EDITABLE`.
+
+**Nothing is deleted — it's archived, with the time** (Keenan, 2026-12-03).
+- A NOTE's Archive opens a pop-up: "I made the change" or "I ignored it"
+  (`ArchiveReason`, on the `page_note_archived` entry's `toValue`). The
+  Archived tab shows when and which. For notes that are a reminder to
+  Keenan, not something for the sheets. The sheet that sent it is told
+  neither (`noteForSheet`).
+- A team SUBMISSION has Archive (with a confirm) at any state:
+  `archivedAt` on `ClientRosterSubmission`, `setSubmissionArchived` in both
+  stores, logged `submission_archived` / `_restored`. It leaves Keenan's
+  lists for an "archived" fold, can be brought back, and the team is told
+  nothing (unlike Decline). `isPendingSubmission` (logic.ts) is THE rule for
+  "waiting": not accepted, not declined, not archived — accept and decline
+  refuse anything else, and the team's form never starts from an archived one.
+- A ROSTER has Archive instead of Delete (`RosterVersion.archivedAt`,
+  `planArchiveRoster`, `setRosterArchived`): one write to the order's list,
+  no roster row touched. The roster in use can't be archived; putting an
+  archived one in use brings it back. `deleteRoster` is still in the stores
+  but no screen calls it — don't add a Delete button back.
+Confirms use `components/confirm-dialog.tsx`.
+
+**Comment mode on a phone** (2026-12-02): tap → the thing is outlined with a
+broken line (`ppc-note-selected`) and the note box is a strip fixed to the
+bottom of the screen, not a box on the sheet. The textarea is 16px there and
+isn't auto-focused — iOS zooms the page into any smaller field.
 
 **Submissions can be declined** (2026-11-09): Decline (optional reason) on a
 waiting submission sets `declinedAt`/`declineReason`; nothing reaches the
@@ -554,6 +605,39 @@ sections (`flex-col lg:flex-row`), never beside them. Check new pages at 390px.
 - **Not built yet (the plan's later steps):** the click-to-outline question
   with a saved picture and replies; a note on every selection with "push to
   customer"; photo upload and the "email it to the factory too" button.
+
+## Finances (Keenan only)
+
+`/finances` (Keenan, 2026-12-04) — money and only money. `lib/finance.ts`
+(pure, `tests/finance/`), `lib/finance-load.ts` (server, admin pages only),
+`app/finances/`, `components/finance-table.tsx`, CSV at `/api/finances.csv`.
+
+- **Which orders:** every `isFactoryJob` order (sent to the factory, in
+  production, through completed) plus the OLD ORDERS typed in by hand.
+- **One line an order, two currencies never summed together.** Customer side
+  in CAD: invoice total = `orderValueOf` (before tax and portal fees), paid =
+  `Order.customerPaid` (dollars, typed here; null = not typed → falls back to
+  "paid in full" from the payment ticks, and a deposit tick is NOT an amount),
+  owes = the difference. Factory side in USD cents: the same `JobMoney` the
+  factory balance uses. Profit in CAD needs `usdToCad`. Totals say what's
+  missing (no price / payments not entered / no cost) so a total is never
+  read as complete.
+- **Edit on a line** saves only the boxes that changed (`saveFinanceOrder`):
+  invoice and customer-paid through `updateOrder`; the factory's cost as a
+  `factory_cost` / `factory_shipping` history entry marked `POWERPLAY_COST`
+  — either Keenan or the factory can set it, the latest wins, and the factory
+  is told ("Powerplay set your cost…"). "I sent the factory" is
+  `recordFactoryPayment`.
+- **Old orders** (`LedgerOrder`) live in `app_settings` row `finance-ledger`
+  (`getFinanceLedger` / `saveFinanceLedger`, healed by `healLedger`) — NOT in
+  the orders table, so they are never on the board, the queue or the factory's
+  dashboard, and not in `/balance` (that page is the balance the factory also
+  sees). Totals only: invoice, customer paid, factory cost, paid to factory.
+  Archive, never delete. Showing them to the factory is a later decision.
+- `customerPaid` is MONEY: on no sheet (leak test), and a test fails if
+  anything under `/factory`, `/share` or `/roster` imports the finance code.
+- The header is at its limit on a phone: Finances is "$" and Lock is a
+  padlock there. Adding a nav item means re-measuring at 390px.
 
 ## Conventions
 

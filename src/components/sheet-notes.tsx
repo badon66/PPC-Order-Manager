@@ -54,12 +54,14 @@ function findMarked(key: string): HTMLElement | null {
 export function SheetNotes({ initial, save, who }: { initial: PageNote[]; save: Save; who: 'team' | 'factory' }) {
   const [notes, setNotes] = useState<PageNote[]>(initial);
   const [picking, setPicking] = useState(false);
-  const [draft, setDraft] = useState<{ where: NoteAnchor; x: number; y: number } | null>(null);
+  const [draft, setDraft] = useState<{ where: NoteAnchor; x: number; y: number; wide: boolean } | null>(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const hovered = useRef<HTMLElement | null>(null);
+  // What the note being written is pinned to: outlined with a broken line until it's sent or cancelled.
+  const selected = useRef<HTMLElement | null>(null);
 
   const clearHover = () => {
     hovered.current?.classList.remove('ppc-note-hover');
@@ -89,7 +91,15 @@ export function SheetNotes({ initial, save, who }: { initial: PageNote[]; save: 
       e.preventDefault();
       e.stopPropagation();
       clearHover();
-      setDraft({ where: anchorFor(t), x: e.clientX, y: e.clientY });
+      const wide = window.matchMedia('(min-width: 640px)').matches;
+      const el = t.closest<HTMLElement>('[data-note-key]') ?? t;
+      selected.current?.classList.remove('ppc-note-selected');
+      selected.current = el;
+      el.classList.add('ppc-note-selected');
+      // On a phone the note box is a strip along the bottom: bring what they tapped
+      // into the part of the screen that stays visible above it. No zoom, no jump.
+      if (!wide) el.scrollIntoView({ behavior: 'smooth', block: el.getBoundingClientRect().height > window.innerHeight * 0.45 ? 'start' : 'center' });
+      setDraft({ where: anchorFor(t), x: e.clientX, y: e.clientY, wide });
       setText('');
       setError(null);
       setPicking(false);
@@ -107,11 +117,18 @@ export function SheetNotes({ initial, save, who }: { initial: PageNote[]; save: 
     };
   }, [picking]);
 
+  // The broken-line box stays exactly as long as the note box is open.
+  useEffect(() => {
+    if (draft) return;
+    selected.current?.classList.remove('ppc-note-selected');
+    selected.current = null;
+  }, [draft]);
+
   // Mark what each open note is pinned to.
   useEffect(() => {
     document.querySelectorAll('[data-noted]').forEach((el) => el.removeAttribute('data-noted'));
     const count = new Map<string, number>();
-    for (const n of notes) if (!n.archivedAt && n.where.key) count.set(n.where.key, (count.get(n.where.key) ?? 0) + 1);
+    for (const n of notes) if (!n.archivedAt && !n.approvedAt && n.where.key) count.set(n.where.key, (count.get(n.where.key) ?? 0) + 1);
     for (const [k, c] of count) findMarked(k)?.setAttribute('data-noted', String(c));
   }, [notes]);
 
@@ -141,9 +158,9 @@ export function SheetNotes({ initial, save, who }: { initial: PageNote[]; save: 
     }
   }
 
-  const open = notes.filter((n) => !n.archivedAt).length;
+  const open = notes.filter((n) => !n.archivedAt && !n.approvedAt).length;
   // The note box sits by the click, kept on screen.
-  const box = draft
+  const box = draft && draft.wide
     ? {
         left: Math.max(12, Math.min(draft.x - 160, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 340)),
         top: Math.max(72, Math.min(draft.y + 12, (typeof window !== 'undefined' ? window.innerHeight : 800) - 280)),
@@ -156,7 +173,7 @@ export function SheetNotes({ initial, save, who }: { initial: PageNote[]; save: 
         * Bottom-right, always there — like a chat button. At the top it sat
         * over the team name and the factory's Sign out on a phone.
         */}
-      <div className="fixed bottom-4 right-3 z-50 flex flex-col-reverse items-end gap-2 print:hidden">
+      <div className={`fixed bottom-4 right-3 z-50 flex-col-reverse items-end gap-2 print:hidden ${draft && !draft.wide ? 'hidden' : 'flex'}`}>
         <div className="flex gap-2">
           {notes.length > 0 && (
             <button
@@ -199,14 +216,14 @@ export function SheetNotes({ initial, save, who }: { initial: PageNote[]; save: 
             </div>
             <ul className="space-y-2">
               {[...notes].reverse().map((n) => (
-                <li key={n.id} className={`rounded-lg border border-line p-2 text-sm ${n.archivedAt ? 'opacity-60' : ''}`}>
+                <li key={n.id} className={`rounded-lg border border-line p-2 text-sm ${n.archivedAt || n.approvedAt ? 'opacity-60' : ''}`}>
                   <button type="button" onClick={() => jumpTo(n)} className="block text-left text-xs font-semibold text-ppc-gold hover:underline">
                     {n.where.label || n.where.section || 'The sheet'}
                   </button>
                   {n.where.quote && <p className="mt-0.5 text-xs italic text-muted">“{n.where.quote}”</p>}
                   <p className="mt-1 whitespace-pre-wrap">{n.text}</p>
                   <p className="mt-1 text-[11px] text-muted">
-                    {new Date(n.at).toLocaleDateString()} · {n.archivedAt ? 'Seen by Powerplay ✓' : 'Sent to Powerplay'}
+                    {new Date(n.at).toLocaleDateString()} · {n.approvedAt ? 'Approved by Powerplay ✓' : n.archivedAt ? 'Seen by Powerplay ✓' : 'Sent to Powerplay'}
                   </p>
                 </li>
               ))}
@@ -216,19 +233,29 @@ export function SheetNotes({ initial, save, who }: { initial: PageNote[]; save: 
         )}
       </div>
 
-      {draft && box && (
+      {draft && (
+        /*
+         * Desktop: a small box by the click. Phone: a strip fixed along the
+         * bottom of the screen, off the sheet itself, so what they tapped
+         * (outlined with a broken line) stays in view above it while they type.
+         */
         <div
           role="dialog"
           aria-label="Leave a note"
-          className="fixed z-[60] w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-ppc-gold/60 bg-surface p-3 shadow-2xl"
-          style={{ left: box.left, top: box.top }}
+          className={
+            box
+              ? 'fixed z-[60] w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-ppc-gold/60 bg-surface p-3 shadow-2xl'
+              : 'fixed inset-x-0 bottom-0 z-[60] rounded-t-2xl border-t-2 border-ppc-gold bg-surface p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-12px_40px_rgba(0,0,0,0.6)]'
+          }
+          style={box ? { left: box.left, top: box.top } : undefined}
         >
           <p className="text-xs font-bold uppercase tracking-wide text-ppc-gold">Note on</p>
           <p className="text-sm font-semibold">{draft.where.label || draft.where.section || 'This part of the sheet'}</p>
           {draft.where.quote && <p className="mt-0.5 line-clamp-3 text-xs italic text-muted">“{draft.where.quote}”</p>}
           <textarea
-            autoFocus
-            rows={4}
+            // A phone doesn't open its keyboard until they tap the box: the page stays put and they see the outline first.
+            autoFocus={Boolean(box)}
+            rows={box ? 4 : 2}
             maxLength={NOTE_MAX_TEXT}
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -237,7 +264,8 @@ export function SheetNotes({ initial, save, who }: { initial: PageNote[]; save: 
               if (e.key === 'Escape') setDraft(null);
             }}
             placeholder={who === 'team' ? 'e.g. This should be #17, not #71' : 'e.g. Need the vector file for this logo'}
-            className="mt-2 w-full"
+            // 16px on a phone: iOS zooms the whole page into any box with smaller text.
+            className="mt-2 w-full !text-base sm:!text-sm"
           />
           {error && <p className="mt-1 text-xs text-red-300">{error}</p>}
           <div className="mt-2 flex items-center justify-end gap-2">

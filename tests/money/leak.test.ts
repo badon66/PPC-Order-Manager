@@ -21,6 +21,7 @@ const MONEY_KEY = /value|price|cost|amount|money|invoice_total|paid_amount|depos
 function pricedOrder(): Order {
   const o = blankOrder();
   o.orderValue = SENTINEL;
+  o.customerPaid = SENTINEL + 0.25;
   o.paymentsReceived = ['initial_deposit'];
   o.sentToFactoryAt = '2026-10-01';
   o.datePaid = '2026-10-02';

@@ -13,13 +13,13 @@ import {
   approvalLogEntry, assertSectionsOpen, buildSubmission, healOrder, healRosterEntry, healSettings, healSubmission, logEntry, matchesSearch, planAcceptance, planRosterRead, factoryViewOf, publicViewOf, rosterLinkView, submissionLogEntries, updateLogEntries, stampCompletion,
 } from './logic';
 import {
-  activeRosterIdOf, activeRows, listRosters, planDeleteRoster, planNewRoster, planUseRoster, rosterLabel, rowsOfRoster,
+  activeRosterIdOf, activeRows, listRosters, planArchiveRoster, planDeleteRoster, planNewRoster, planUseRoster, rosterLabel, rowsOfRoster,
 } from '@/lib/roster-versions';
 import { today } from '@/lib/dates';
 import { healCallList, healCallLog, healCallSession, healContact } from './sales-logic';
 import { seedDatabase } from './seed';
-import { NOTE_ACTIONS, NOTE_MAX_PER_SHEET, openNoteCounts, pageNotesOf } from '@/lib/page-notes';
-import { declineEntry, noteArchiveEntry, pageNoteEntry } from './logic';
+import { NOTE_ACTIONS, NOTE_MAX_PER_SHEET, noteForSheet, openNoteCounts, pageNotesOf } from '@/lib/page-notes';
+import { declineEntry, isPendingSubmission, noteArchiveEntry, pageNoteEntry, submissionArchiveEntry } from './logic';
 
 /**
  * File-backed store. Lets the app run with no database at all, which is how it
@@ -47,6 +47,7 @@ export interface Database {
   settings?: AppSettings;
   /** The factory door's lockout state — lib/factory/gate.ts. */
   factoryGate?: unknown;
+  financeLedger?: unknown;
 }
 
 /** PPC_DATA_DIR lets the e2e run point at a throwaway directory instead of data/. */
@@ -339,6 +340,25 @@ export const jsonStore: Repository = {
     });
   },
 
+  async setRosterArchived(orderId, rosterId, archived, actor) {
+    await withWrite((db) => {
+      const o = db.orders.find((x) => x.id === orderId && !x.deletedAt);
+      if (!o) throw new Error(`Order ${orderId} not found`);
+      const now = new Date().toISOString();
+      const plan = planArchiveRoster(o, db.roster.filter((r) => r.orderId === orderId), rosterId, archived ? now : null);
+      if (!plan.ok) throw new Error(plan.error);
+      o.rosters = plan.rosters;
+      o.updatedAt = now;
+      db.history.push(
+        logEntry({
+          orderId, action: 'roster_changed',
+          summary: archived ? `${plan.label} archived (${plan.rows} players kept)` : `${plan.label} brought back`,
+          actorEmail: actor.email, actorName: actor.name,
+        }),
+      );
+    });
+  },
+
   async getRosterRows(orderId, rosterId) {
     const db = await load();
     const o = db.orders.find((x) => x.id === orderId && !x.deletedAt);
@@ -469,7 +489,8 @@ export const jsonStore: Repository = {
   async acceptSubmission(submissionId, actor) {
     await withWrite((db) => {
       const s = db.submissions.find((x) => x.id === submissionId);
-      if (!s || s.acceptedAt || s.declinedAt) return;
+      // Declined or put aside: it can't be accepted (bring an archived one back first).
+      if (!s || !isPendingSubmission(s)) return;
       const order = db.orders.find((o) => o.id === s.orderId);
       if (!order) return;
 
@@ -536,7 +557,7 @@ export const jsonStore: Repository = {
       ? db.orders.find((x) => (via.sheet === 'team' ? x.shareToken : x.factoryToken) === via.token && !x.deletedAt)
       : undefined;
     if (!o) return [];
-    return pageNotesOf(db.history.filter((h) => h.orderId === o.id)).filter((n) => n.from === via.sheet);
+    return pageNotesOf(db.history.filter((h) => h.orderId === o.id)).filter((n) => n.from === via.sheet).map(noteForSheet);
   },
 
   async pageNotes(orderId) {
@@ -544,9 +565,9 @@ export const jsonStore: Repository = {
     return pageNotesOf(db.history.filter((h) => h.orderId === orderId));
   },
 
-  async setPageNoteArchived(orderId, noteId, archived, actor) {
+  async setPageNoteArchived(orderId, noteId, archived, actor, reason = '') {
     await withWrite((db) => {
-      db.history.push(noteArchiveEntry(orderId, noteId, archived, actor));
+      db.history.push(noteArchiveEntry(orderId, noteId, archived, actor, reason));
     });
   },
 
@@ -555,10 +576,19 @@ export const jsonStore: Repository = {
     return openNoteCounts(db.history.filter((h) => (NOTE_ACTIONS as readonly string[]).includes(h.action)));
   },
 
+  async setSubmissionArchived(submissionId, archived, actor) {
+    await withWrite((db) => {
+      const s = db.submissions.find((x) => x.id === submissionId);
+      if (!s || Boolean(s.archivedAt) === archived) return;
+      s.archivedAt = archived ? new Date().toISOString() : null;
+      db.history.push(submissionArchiveEntry(s, archived, actor));
+    });
+  },
+
   async declineSubmission(submissionId, reason, actor) {
     await withWrite((db) => {
       const s = db.submissions.find((x) => x.id === submissionId);
-      if (!s || s.acceptedAt || s.declinedAt) return;
+      if (!s || !isPendingSubmission(s)) return;
       s.declinedAt = new Date().toISOString();
       s.declineReason = reason;
       db.history.push(declineEntry(s, reason, actor));
@@ -604,6 +634,15 @@ export const jsonStore: Repository = {
   async appendLog(entries) {
     if (entries.length === 0) return;
     await withWrite((db) => { db.history.push(...entries); });
+  },
+
+  async getFinanceLedger() {
+    const db = await load();
+    return db.financeLedger ?? null;
+  },
+
+  async saveFinanceLedger(ledger) {
+    await withWrite((db) => { db.financeLedger = ledger; });
   },
 
   async getFactoryGate() {

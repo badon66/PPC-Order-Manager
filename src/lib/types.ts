@@ -1,4 +1,5 @@
 import type { PageNote } from './page-notes';
+import type { ApprovedNote } from './note-proposals';
 import type { CalendarDate } from './dates';
 
 /* ------------------------------------------------------------------ *
@@ -267,6 +268,8 @@ export type CommentSection = keyof typeof COMMENT_SECTIONS;
 export interface SheetComment {
   section: CommentSection;
   text: string;
+  /** Set on a line that came from an approved note (lib/note-proposals.ts). */
+  noteId?: string;
 }
 
 export const USER_ROLES = ['admin', 'staff'] as const;
@@ -513,6 +516,8 @@ export interface RosterVersion {
   createdAt: string;
   /** One line for the list: "Read from roster.pdf (two AI readings, checked)". */
   note: string;
+  /** Put aside by Keenan (ISO instant). Its rows are kept; it can be brought back or put in use. */
+  archivedAt?: string | null;
 }
 
 export type RosterSource = 'manual' | 'import' | 'submission';
@@ -790,6 +795,12 @@ export interface Order {
    * the list price isn't the deal.
    */
   orderValue: number | null;
+  /**
+   * What the customer has paid so far, in dollars — typed on the Finances tab.
+   * null = not typed (the tab then falls back to the payment ticks). MONEY:
+   * Keenan only, never on a sheet (tests/money/leak.test.ts).
+   */
+  customerPaid: number | null;
 
   /** The day it was marked Completed. Stamped by `stampCompletion`; editable to correct. */
   completedAt: CalendarDate | null;
@@ -867,6 +878,12 @@ export interface Order {
    * with its own audience: everyone, the factory only, or just Keenan.
    */
   sectionComments: Partial<Record<CommentSection, SectionComment>>;
+  /**
+   * Notes from the team or the factory that Keenan approved, each rewritten as
+   * one clear line and filed under a section. Shown on BOTH sheets, at the top
+   * of that section. Written only by `approveSheetNote` — never by the form.
+   */
+  approvedNotes: ApprovedNote[];
   /** Order notes. On the customer's sheet AND the factory's: instructions about what to make. */
   specialNotes: string;
   /**
@@ -1075,6 +1092,12 @@ export interface ClientRosterSubmission {
   declinedAt?: string | null;
   /** Why, in Keenan's words — shown to the team on their form. */
   declineReason?: string;
+  /**
+   * Put aside by Keenan (2026-12-03): off his review list, never deleted, and
+   * the team is told nothing. An archived one that was waiting can't be
+   * accepted and isn't what their form starts from. Bring back clears it.
+   */
+  archivedAt?: string | null;
 }
 
 /* ------------------------------------------------------------------ *
@@ -1099,8 +1122,13 @@ export type ChangeAction =
   | 'page_note'
   | 'page_note_archived'
   | 'page_note_restored'
+  /** What to do about a note, and Keenan approving it — see lib/note-proposals.ts. `field` = the note's id. */
+  | 'page_note_proposal'
+  | 'page_note_approved'
   /** Keenan turned a team's submission down; nothing of it reached the order. */
   | 'submission_declined'
+  | 'submission_archived'
+  | 'submission_restored'
   /** The factory's dashboard — see lib/factory/steps.ts. */
   | 'factory_step'
   | 'factory_step_requested'

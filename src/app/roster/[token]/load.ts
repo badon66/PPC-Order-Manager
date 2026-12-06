@@ -2,7 +2,7 @@ import { repo } from '@/lib/data';
 import { resolveAll } from '@/lib/storage';
 import type { ClientLinkSections, ClientRosterSubmission, SubmittedContact, SubmittedPlayer } from '@/lib/types';
 import { isNoName } from '@/lib/roster-edit';
-import { contactOfOrder } from '@/lib/data/logic';
+import { contactOfOrder, isPendingSubmission } from '@/lib/data/logic';
 
 /**
  * Shared loader for the customer-facing pages under `/roster/[token]` — the
@@ -41,7 +41,8 @@ export async function loadClientPage(token: string) {
 
   const newestWith = (section: SectionOf): ClientRosterSubmission | undefined =>
     // A declined submission is skipped: what Keenan turned down isn't theirs to start from.
-    submissions.find((s) => s.sections[section] && !s.declinedAt);
+    // So is one he put aside (archived) — the roster they sent before the one that's wanted.
+    submissions.find((s) => s.sections[section] && !s.declinedAt && !s.archivedAt);
 
   const newest = submissions[0] ?? null;
   const logoSrc = newestWith('logos');
@@ -59,7 +60,7 @@ export async function loadClientPage(token: string) {
    * have been imported or edited since they last sent anything).
    */
   // A declined one is no longer being revised: they start from what's on the order.
-  const pendingRoster = rosterSrc && !rosterSrc.acceptedAt && !rosterSrc.declinedAt ? rosterSrc : undefined;
+  const pendingRoster = rosterSrc && isPendingSubmission(rosterSrc) ? rosterSrc : undefined;
   const currentRoster: SubmittedPlayer[] = pendingRoster
     ? []
     : (bundle?.roster ?? []).map((r) => ({
@@ -82,7 +83,7 @@ export async function loadClientPage(token: string) {
    * used the form still sees the address we have, so "check your shipping
    * details" has something to check.
    */
-  const pendingContact = contactSrc && !contactSrc.acceptedAt && !contactSrc.declinedAt ? contactSrc.contact : undefined;
+  const pendingContact = contactSrc && isPendingSubmission(contactSrc) ? contactSrc.contact : undefined;
   const orderContact = bundle ? contactOfOrder(bundle.order) : undefined;
   const contactOnFile: SubmittedContact | undefined =
     pendingContact ??
@@ -125,7 +126,8 @@ export async function loadClientPage(token: string) {
    * Their last send, turned down (2026-11-09): the form says so, with
    * Keenan's reason, so a team doesn't think it went through.
    */
-  const declined = newest?.declinedAt ? { at: newest.declinedAt, reason: newest.declineReason ?? '' } : null;
+  // Archiving says nothing to the team: only a decline that wasn't then put aside is shown.
+  const declined = newest?.declinedAt && !newest.archivedAt ? { at: newest.declinedAt, reason: newest.declineReason ?? '' } : null;
 
   return { link, previous, previousPreviews, currentRoster, contactOnFile, declined };
 }

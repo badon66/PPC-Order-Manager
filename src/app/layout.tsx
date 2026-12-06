@@ -54,17 +54,25 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <nav className="flex min-w-0 items-center gap-0.5 text-sm sm:gap-1">
                 <Link
                   href="/orders"
-                  className="rounded-lg px-2 py-2 font-semibold text-muted hover:bg-surface-2 hover:text-ppc-gold sm:px-3"
+                  className="rounded-lg px-1.5 py-2 font-semibold text-muted hover:bg-surface-2 hover:text-ppc-gold sm:px-3"
                 >
                   Orders
                 </Link>
                 <Link
                   href="/queue"
-                  className="rounded-lg px-2 py-2 font-semibold text-muted hover:bg-surface-2 hover:text-ppc-gold sm:px-3"
+                  className="rounded-lg px-1.5 py-2 font-semibold text-muted hover:bg-surface-2 hover:text-ppc-gold sm:px-3"
                 >
                   {/* Short on a phone: the whole header has to fit in 390px or the page zooms out. */}
                   <span className="sm:hidden">Queue</span>
                   <span className="hidden sm:inline">Production</span>
+                </Link>
+                <Link
+                  href="/finances"
+                  className="rounded-lg px-1.5 py-2 font-semibold text-muted hover:bg-surface-2 hover:text-ppc-gold sm:px-3"
+                >
+                  {/* One character on a phone: the header has to fit 390px. */}
+                  <span aria-label="Finances" className="sm:hidden">$</span>
+                  <span className="hidden sm:inline">Finances</span>
                 </Link>
                 {/* What Michael sees. Hidden on a phone: the header has to fit 390px. */}
                 <Link
@@ -75,13 +83,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 </Link>
                 <Link
                   href="/sales"
-                  className="rounded-lg px-2 py-2 font-semibold text-muted hover:bg-surface-2 hover:text-ppc-gold sm:px-3"
+                  className="rounded-lg px-1.5 py-2 font-semibold text-muted hover:bg-surface-2 hover:text-ppc-gold sm:px-3"
                 >
                   Sales
                 </Link>
                 <Link
                   href="/settings"
-                  className="rounded-lg px-2 py-2 font-semibold text-muted hover:bg-surface-2 hover:text-ppc-gold sm:px-3"
+                  className="rounded-lg px-1.5 py-2 font-semibold text-muted hover:bg-surface-2 hover:text-ppc-gold sm:px-3"
                 >
                   <span aria-label="Settings" className="sm:hidden">⚙</span>
                   <span className="hidden sm:inline">Settings</span>
@@ -91,7 +99,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                     type="submit"
                     className="rounded-lg border border-line px-2 py-2 text-xs font-semibold text-muted hover:border-red-500/50 hover:text-red-300 sm:px-3"
                   >
-                    Lock
+                    {/* A padlock on a phone: with Finances in the bar, the word no longer fits 390px. */}
+                    <span aria-label="Lock" className="sm:hidden">🔒</span>
+                    <span className="hidden sm:inline">Lock</span>
                   </button>
                 </form>
               </nav>
