@@ -2,34 +2,36 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { recordFactoryPayment, voidFactoryPayment } from '@/app/orders/factory-admin-actions';
+import { recordPoolPayment, setPoolPaymentVoided } from '@/app/finances/actions';
+import { voidFactoryPayment } from '@/app/orders/factory-admin-actions';
 
 const freshId = () => `pay_${globalThis.crypto.randomUUID().replace(/-/g, '')}`;
 
 /**
- * "I sent money" (Keenan). An amount in US dollars, the job it's for (or the
- * whole balance, oldest job first), an optional note the factory sees.
- * Each form carries one payment id, renewed only after a payment is saved, so
- * pressing twice records it once.
+ * "I sent the factory money" (Keenan). A chunk, not tied to an order: it goes
+ * into the one pot and comes off the oldest order first (lib/factory/pool.ts).
+ * The day can be set back, so payments made before this page existed can be
+ * entered. Each form carries one payment id, renewed only after a payment is
+ * saved, so pressing twice records it once.
  */
-export function SendMoneyForm({ jobs, fixedJob }: { jobs: Array<{ id: string; label: string }>; fixedJob?: string }) {
+export function SendMoneyForm({ today }: { today: string }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [paymentId, setPaymentId] = useState(freshId);
   const [amount, setAmount] = useState('');
-  const [job, setJob] = useState(fixedJob ?? '');
+  const [date, setDate] = useState(today);
   const [note, setNote] = useState('');
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
 
   function send() {
     setMsg(null);
     start(async () => {
-      const r = await recordFactoryPayment(paymentId, amount, job, note);
+      const r = await recordPoolPayment(paymentId, amount, date, note);
       if (!r.ok) {
         setMsg({ text: r.error, ok: false });
         return;
       }
-      setMsg({ text: `${r.summary} The factory can see it now.`, ok: true });
+      setMsg({ text: r.summary, ok: true });
       setAmount('');
       setNote('');
       setPaymentId(freshId());
@@ -41,23 +43,16 @@ export function SendMoneyForm({ jobs, fixedJob }: { jobs: Array<{ id: string; la
     <div className="space-y-2">
       <div className="flex flex-wrap items-end gap-2">
         <div>
-          <label className="text-xs font-medium text-muted" htmlFor={`pay-amount-${fixedJob ?? 'all'}`}>Amount sent (USD)</label>
-          <input id={`pay-amount-${fixedJob ?? 'all'}`} type="text" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="mt-1 block w-32" />
+          <label className="text-xs font-medium text-muted" htmlFor="pot-amount">Amount sent (USD)</label>
+          <input id="pot-amount" type="text" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="mt-1 block w-32" />
         </div>
-        {!fixedJob && (
-          <div className="min-w-0">
-            <label className="text-xs font-medium text-muted" htmlFor="pay-job">For</label>
-            <select id="pay-job" value={job} onChange={(e) => setJob(e.target.value)} className="mt-1 block max-w-[18rem]">
-              <option value="">The whole balance</option>
-              {jobs.map((j) => (
-                <option key={j.id} value={j.id}>{j.label}</option>
-              ))}
-            </select>
-          </div>
-        )}
+        <div>
+          <label className="text-xs font-medium text-muted" htmlFor="pot-date">Day sent</label>
+          <input id="pot-date" type="date" max={today} value={date} onChange={(e) => setDate(e.target.value)} className="mt-1 block" />
+        </div>
         <div className="min-w-[10rem] flex-1">
-          <label className="text-xs font-medium text-muted" htmlFor={`pay-note-${fixedJob ?? 'all'}`}>Note the factory sees (optional)</label>
-          <input id={`pay-note-${fixedJob ?? 'all'}`} type="text" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. wire sent Nov 26" className="mt-1 block w-full" />
+          <label className="text-xs font-medium text-muted" htmlFor="pot-note">Note (optional)</label>
+          <input id="pot-note" type="text" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. wire, ref 4471" className="mt-1 block w-full" />
         </div>
         <button type="button" disabled={pending || !amount.trim()} onClick={send} className="rounded-lg bg-ppc-gold px-4 py-2 text-sm font-bold text-black hover:bg-ppc-gold-dim disabled:opacity-50">
           {pending ? 'Saving…' : 'I sent money'}
@@ -68,8 +63,12 @@ export function SendMoneyForm({ jobs, fixedJob }: { jobs: Array<{ id: string; la
   );
 }
 
-/** Undo a payment entered by mistake. Two presses; the factory is told it was removed. */
-export function UndoPayment({ paymentId }: { paymentId: string }) {
+/**
+ * Take a payment back out (entered by mistake). Two presses. `kind`: 'pot' is
+ * a payment in the one pot; 'job' is one recorded against a single job the
+ * old way. Kept on record either way.
+ */
+export function UndoPayment({ paymentId, kind = 'pot' }: { paymentId: string; kind?: 'pot' | 'job' }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [sure, setSure] = useState(false);
@@ -83,7 +82,7 @@ export function UndoPayment({ paymentId }: { paymentId: string }) {
         onClick={() => {
           if (!sure) return setSure(true);
           start(async () => {
-            const r = await voidFactoryPayment(paymentId);
+            const r = kind === 'pot' ? await setPoolPaymentVoided(paymentId, true) : await voidFactoryPayment(paymentId);
             if (!r.ok) setError(r.error);
             else router.refresh();
           });
@@ -94,5 +93,16 @@ export function UndoPayment({ paymentId }: { paymentId: string }) {
       </button>
       {error && <span className="text-xs text-red-300">{error}</span>}
     </span>
+  );
+}
+
+/** A payment that was taken out: put it back. */
+export function RestorePayment({ paymentId }: { paymentId: string }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  return (
+    <button type="button" disabled={pending} onClick={() => start(async () => { await setPoolPaymentVoided(paymentId, false); router.refresh(); })} className="rounded border border-line px-2 py-0.5 text-xs font-semibold text-muted hover:border-ppc-gold/60 hover:text-ppc-gold disabled:opacity-50">
+      Put back
+    </button>
   );
 }

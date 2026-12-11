@@ -9,7 +9,8 @@ import { formatCad, listPrice } from '@/lib/pricing';
 import { paymentsOn } from '@/lib/payments';
 import { dueUpdates } from '@/lib/data/customer-updates-logic';
 import { upsTrackingUrl } from '@/lib/data/update-mail';
-import { deleteOrder, saveOrder } from '@/app/orders/actions';
+import { deleteOrder, saveOrder, setOrderArchived } from '@/app/orders/actions';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { cleanMoneyText } from '@/components/order-form/fields';
 import { markUpdateSentAction } from '@/app/orders/mark-sent-action';
 import {
@@ -42,7 +43,7 @@ export type QuickEditOrder = Pick<
   | 'jerseyTier' | 'jerseyType' | 'sockType' | 'pantShellType' | 'sets' | 'orderMode'
   | 'stitchedSublimatedLogos' | 'shoulderCut' | 'hasCaptainPatches' | 'captainCQuantity' | 'captainAQuantity'
   | 'captainAwayCQuantity' | 'captainAwayAQuantity'
-  | 'multiPanelSocks' | 'customerEmails' | 'paymentsReceived' | 'contactEmail'
+  | 'multiPanelSocks' | 'customerEmails' | 'paymentsReceived' | 'contactEmail' | 'archivedAt'
 >;
 
 export function OrderQuickEdit({ order, onClose }: { order: QuickEditOrder; onClose: () => void }) {
@@ -65,6 +66,17 @@ export function OrderQuickEdit({ order, onClose }: { order: QuickEditOrder; onCl
    * page's: the row is hidden, not gone.
    */
   const [deletePresses, setDeletePresses] = useState(0);
+  const [confirmArchive, setConfirmArchive] = useState(false);
+  function archive(on: boolean) {
+    setConfirmArchive(false);
+    setError(null);
+    start(async () => {
+      const r = await setOrderArchived(order.id, on);
+      if (!r.ok) return setError(r.error);
+      router.refresh();
+      onClose();
+    });
+  }
   useEffect(() => {
     if (deletePresses === 0) return;
     const t = setTimeout(() => setDeletePresses(0), 4000);
@@ -406,6 +418,15 @@ export function OrderQuickEdit({ order, onClose }: { order: QuickEditOrder; onCl
             <Link href={`/orders/${order.id}/edit`} className="font-semibold text-ppc-gold hover:underline">Edit everything</Link>
             <button
               type="button"
+              disabled={pending}
+              onClick={() => (order.archivedAt ? archive(false) : setConfirmArchive(true))}
+              title={order.archivedAt ? 'Put this order back on the board' : 'Hide this order from the board. Nothing is deleted.'}
+              className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-muted hover:border-ppc-gold/60 hover:text-ppc-gold disabled:opacity-40"
+            >
+              {order.archivedAt ? 'Bring back to the board' : 'Archive'}
+            </button>
+            <button
+              type="button"
               data-delete
               disabled={pending}
               onClick={pressDelete}
@@ -435,6 +456,19 @@ export function OrderQuickEdit({ order, onClose }: { order: QuickEditOrder; onCl
           </div>
         </div>
       </div>
+      {confirmArchive && (
+        <ConfirmDialog
+          title={`Archive ${order.teamName || 'this order'}?`}
+          onClose={() => setConfirmArchive(false)}
+          actions={
+            <button type="button" onClick={() => archive(true)} className="rounded-lg bg-ppc-gold px-4 py-2.5 text-sm font-bold text-black hover:bg-ppc-gold-dim">
+              Yes, archive it
+            </button>
+          }
+        >
+          <p>It comes off the board and the production queue. Nothing is deleted: its links, its money on the Finances tab and the factory&apos;s dashboard stay as they are, and you can bring it back from “archived orders” on the board.</p>
+        </ConfirmDialog>
+      )}
     </div>
   );
 }

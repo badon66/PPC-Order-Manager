@@ -9,6 +9,7 @@ import { POWERPLAY_COST } from '@/lib/factory/changes';
 import { jobMoneyOf, MONEY_ACTIONS, parseMoney, usd } from '@/lib/factory/money';
 import { isFactoryJob } from '@/lib/factory/steps';
 import { cleanLedgerInput, healLedger, type LedgerInput } from '@/lib/finance';
+import { isCalendarDate, today } from '@/lib/dates';
 import type { Order } from '@/lib/types';
 
 /**
@@ -134,5 +135,51 @@ export async function setLedgerOrderArchived(id: string, archived: boolean): Pro
   row.archivedAt = archived ? new Date().toISOString() : null;
   await repo.saveFinanceLedger(ledger);
   refresh();
+  return { ok: true };
+}
+
+/**
+ * "I sent the factory money" — a chunk, not tied to an order. It goes into
+ * the one pot and comes off the oldest order first (lib/factory/pool.ts).
+ * `paymentId` is made in the browser when the form opens, and a payment with
+ * that id is stored once: a double press or a retry can't pay twice. Any
+ * amount is accepted — more than is owed simply shows as paid ahead.
+ */
+export async function recordPoolPayment(
+  paymentId: string,
+  amountRaw: string,
+  dateRaw: string,
+  noteRaw = '',
+): Promise<{ ok: true; summary: string } | { ok: false; error: string }> {
+  await requireRole('staff');
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(String(paymentId ?? ''))) return { ok: false, error: 'Reload the page and try again.' };
+  const cents = parseMoney(amountRaw);
+  if (cents === null || cents <= 0) return { ok: false, error: 'Enter the amount in US dollars, like 1500 or 1500.50.' };
+  const date = String(dateRaw ?? '').trim() || today();
+  if (!isCalendarDate(date) || !/^20\d\d-/.test(date) || date > today()) return { ok: false, error: 'Pick the day you sent it (today or earlier).' };
+  const note = String(noteRaw ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+
+  const ledger = healLedger(await repo.getFinanceLedger());
+  if (ledger.payments.some((p) => p.id === paymentId)) return { ok: true, summary: 'Already recorded.' };
+  if (ledger.payments.length >= 5000) return { ok: false, error: 'The list of payments is full.' };
+  ledger.payments.push({ id: paymentId, cents, date, note, createdAt: new Date().toISOString(), voidedAt: null });
+  await repo.saveFinanceLedger(ledger);
+  refresh();
+  revalidatePath('/orders');
+  revalidatePath('/factory');
+  return { ok: true, summary: `Recorded ${usd(cents)} USD. It comes off your oldest unpaid order first.` };
+}
+
+/** Take a payment back out of the pot (entered by mistake), or put it back. Kept either way, with the time. */
+export async function setPoolPaymentVoided(paymentId: string, voided: boolean): Promise<Result> {
+  await requireRole('staff');
+  const ledger = healLedger(await repo.getFinanceLedger());
+  const p = ledger.payments.find((x) => x.id === paymentId);
+  if (!p) return { ok: false, error: 'That payment was not found. Reload the page.' };
+  p.voidedAt = voided ? new Date().toISOString() : null;
+  await repo.saveFinanceLedger(ledger);
+  refresh();
+  revalidatePath('/orders');
+  revalidatePath('/factory');
   return { ok: true };
 }

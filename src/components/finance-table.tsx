@@ -4,11 +4,10 @@ import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { saveFinanceOrder, saveLedgerOrder, setLedgerOrderArchived } from '@/app/finances/actions';
-import { recordFactoryPayment } from '@/app/orders/factory-admin-actions';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { centsToInput, usd } from '@/lib/factory/money';
 import { formatShort } from '@/lib/dates';
-import type { FinanceRow, LedgerOrder } from '@/lib/finance';
+import { totalsOf, type FinanceRow, type LedgerOrder } from '@/lib/finance';
 
 /**
  * The Finances list (Keenan only). One line an order; "Edit" opens that
@@ -19,7 +18,6 @@ import type { FinanceRow, LedgerOrder } from '@/lib/finance';
 
 const cad = (c: number) => usd(c);
 const dash = <span className="text-muted">—</span>;
-const freshId = () => `pay_${globalThis.crypto.randomUUID().replace(/-/g, '')}`;
 
 function Box({ id, label, value, onChange, placeholder, hint }: { id: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string; hint?: string }) {
   return (
@@ -41,8 +39,6 @@ function OrderEditor({ r, onDone }: { r: FinanceRow; onDone: () => void }) {
     factoryShipping: r.factoryShipping ? centsToInput(r.factoryShipping) : '',
   };
   const [v, setV] = useState(start0);
-  const [pay, setPay] = useState('');
-  const [payId, setPayId] = useState(freshId);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const set = (k: keyof typeof start0) => (val: string) => setV((x) => ({ ...x, [k]: val }));
 
@@ -56,18 +52,6 @@ function OrderEditor({ r, onDone }: { r: FinanceRow; onDone: () => void }) {
       if (!res.ok) return setMsg({ text: res.error, ok: false });
       router.refresh();
       onDone();
-    });
-  }
-
-  function sendPayment() {
-    setMsg(null);
-    start(async () => {
-      const res = await recordFactoryPayment(payId, pay, r.id, '');
-      if (!res.ok) return setMsg({ text: res.error, ok: false });
-      setPay('');
-      setPayId(freshId());
-      setMsg({ text: res.summary, ok: true });
-      router.refresh();
     });
   }
 
@@ -91,18 +75,10 @@ function OrderEditor({ r, onDone }: { r: FinanceRow; onDone: () => void }) {
         <button type="button" disabled={pending} onClick={onDone} className="text-xs font-semibold text-muted hover:text-ppc-gold">Close</button>
         <Link href={`/orders/${r.id}`} className="ml-auto text-xs font-semibold text-ppc-gold hover:underline">Open the order →</Link>
       </div>
-      <div className="flex flex-wrap items-end gap-2 border-t border-line pt-3">
-        <div className="w-40">
-          <Box id={`pay-${r.id}`} label="I sent the factory · USD" value={pay} onChange={setPay} />
-        </div>
-        <button type="button" disabled={pending || !pay.trim()} onClick={sendPayment} className="rounded-lg border border-ppc-gold/60 px-3 py-2 text-sm font-semibold text-ppc-gold hover:bg-ppc-gold/10 disabled:opacity-50">
-          Record payment
-        </button>
-        <p className="text-xs text-muted">
-          Paid so far: <span className="font-semibold text-foreground">{usd(r.factoryPaid)}</span>. The factory is told. To undo one, use the{' '}
-          <Link href="/balance" className="font-semibold text-ppc-gold hover:underline">Factory balance</Link> page.
-        </p>
-      </div>
+      <p className="border-t border-line pt-2 text-xs text-muted">
+        Paid to the factory on this order: <span className="font-semibold text-foreground">{usd(r.factoryPaid)}</span>. Payments aren&apos;t entered per order — use
+        “I sent money” at the top, and it pays your oldest order first.
+      </p>
       {msg && <p className={`text-sm font-semibold ${msg.ok ? 'text-emerald-300' : 'text-red-300'}`}>{msg.text}</p>}
     </div>
   );
@@ -156,10 +132,12 @@ export function LedgerEditor({ existing, defaultDate, onDone }: { existing?: Led
           <button type="button" disabled={!v.invoiceTotal.trim()} onClick={() => setV((x) => ({ ...x, customerPaid: x.invoiceTotal }))} className="mt-1 text-[0.7rem] font-semibold text-ppc-gold hover:underline disabled:opacity-40">Paid in full</button>
         </div>
         <Box id={`l-cost-${key}`} label="Factory cost · USD" value={v.factoryCost} onChange={set('factoryCost')} />
-        <div className="min-w-0">
-          <Box id={`l-fpaid-${key}`} label="I have paid the factory · USD" value={v.factoryPaid} onChange={set('factoryPaid')} />
-          <button type="button" disabled={!v.factoryCost.trim()} onClick={() => setV((x) => ({ ...x, factoryPaid: x.factoryCost }))} className="mt-1 text-[0.7rem] font-semibold text-ppc-gold hover:underline disabled:opacity-40">Paid in full</button>
-        </div>
+        {/* Payments are one pot now ("I sent money"). This box only shows on an entry that already has an amount typed on it, so it can be cleared. */}
+        {existing && existing.factoryPaid > 0 ? (
+          <Box id={`l-fpaid-${key}`} label="Typed as paid on this order · USD" value={v.factoryPaid} onChange={set('factoryPaid')} hint="Clear it to let “I sent money” cover this order instead." />
+        ) : (
+          <p className="self-end pb-2 text-xs text-muted">Paid to the factory comes from “I sent money” — oldest order first.</p>
+        )}
       </div>
       <div>
         <label htmlFor={`l-note-${key}`} className="text-xs font-medium text-muted">Note (optional)</label>
@@ -240,16 +218,80 @@ export function ArchivedOldOrders({ orders }: { orders: LedgerOrder[] }) {
   );
 }
 
+/** The bar that adds up whatever is ticked. */
+function SelectionBar({ rows, onClear }: { rows: FinanceRow[]; onClear: () => void }) {
+  const t = totalsOf(rows);
+  const cell = (label: string, value: string, tone = '') => (
+    <div className="min-w-0">
+      <p className="text-[0.65rem] font-bold uppercase tracking-wide text-muted">{label}</p>
+      <p className={`whitespace-nowrap text-base font-bold tabular-nums ${tone}`}>{value}</p>
+    </div>
+  );
+  const gaps = [
+    t.noInvoice ? `${t.noInvoice} with no price` : '',
+    t.paidUnknown ? `${t.paidUnknown} with customer payment not entered` : '',
+    t.noCost ? `${t.noCost} with no factory cost` : '',
+  ].filter(Boolean);
+  return (
+    <div className="sticky bottom-2 z-30 rounded-xl border-2 border-ppc-gold bg-surface px-4 py-3 shadow-[0_8px_40px_rgba(0,0,0,0.7)]" role="status" aria-label="Total of the selected orders">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+        <div>
+          <p className="text-sm font-bold text-ppc-gold">{rows.length} selected</p>
+          <button type="button" onClick={onClear} className="text-xs font-semibold text-muted hover:text-ppc-gold">Clear</button>
+        </div>
+        {cell('Invoice · CAD', cad(t.invoiced))}
+        {cell('Customers paid', cad(t.collected))}
+        {cell('Owe you', cad(t.customersOwe), t.customersOwe > 0 ? 'text-sky-300' : 'text-emerald-300')}
+        <span className="hidden h-8 w-px bg-line sm:block" aria-hidden />
+        {cell('Factory cost · USD', usd(t.factoryCost))}
+        {cell('Paid factory', usd(t.factoryPaid))}
+        {cell('You owe', usd(t.factoryOwed), t.factoryOwed > 0 ? 'text-amber-300' : 'text-emerald-300')}
+        <span className="hidden h-8 w-px bg-line sm:block" aria-hidden />
+        {cell('Profit · CAD', t.profitOrders ? cad(t.profit) : '—')}
+      </div>
+      <p className="mt-1.5 text-xs text-muted">
+        {gaps.length ? <span className="text-amber-200">Left out of these totals: {gaps.join(', ')}. </span> : 'Every selected order has a price, a customer payment and a factory cost. '}
+        {t.profitOrders > 0 && t.profitOrders < rows.length ? `Profit covers ${t.profitOrders} of the ${rows.length}. ` : ''}
+        Shift-click a box to select everything in between.
+      </p>
+    </div>
+  );
+}
+
 export function FinanceTable({ rows, ledger, hasRate, today }: { rows: FinanceRow[]; ledger: LedgerOrder[]; hasRate: boolean; today: string }) {
   const [editing, setEditing] = useState<string | null>(null);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [last, setLast] = useState<number | null>(null);
+  const keyOf = (r: FinanceRow) => `${r.kind}:${r.id}`;
+  // Only what's on the list counts: a line that left it (a year switch, an archive) is no longer selected.
+  const selected = rows.filter((r) => picked.has(keyOf(r)));
+  const all = rows.length > 0 && selected.length === rows.length;
+
+  function toggle(index: number, shift: boolean) {
+    const next = new Set(picked);
+    const on = !next.has(keyOf(rows[index]));
+    // Shift: everything between the last box touched and this one goes the same way.
+    const [from, to] = shift && last !== null ? [Math.min(last, index), Math.max(last, index)] : [index, index];
+    for (let i = from; i <= to; i++) {
+      if (on) next.add(keyOf(rows[i]));
+      else next.delete(keyOf(rows[i]));
+    }
+    setPicked(next);
+    setLast(index);
+  }
+
   if (rows.length === 0) {
     return <p className="rounded-xl border border-dashed border-line px-4 py-10 text-center text-sm text-muted">No orders here yet. Orders appear once they&apos;re sent to the factory — or add an old one above.</p>;
   }
   return (
+    <div className="space-y-3">
     <div className="overflow-x-auto rounded-xl border border-line bg-surface">
-      <table className="w-full min-w-[68rem] text-sm">
+      <table className="w-full min-w-[70rem] text-sm">
         <thead>
           <tr className="border-b border-line text-left text-[0.7rem] uppercase tracking-wide text-muted">
+            <th className="w-9 px-3 py-2" rowSpan={2}>
+              <input type="checkbox" aria-label="Select every order on the list" checked={all} onChange={() => { setPicked(all ? new Set() : new Set(rows.map(keyOf))); setLast(null); }} />
+            </th>
             <th className="px-3 py-2" rowSpan={2}>Order</th>
             <th className="border-l border-line px-3 py-1.5 text-center text-sky-300" colSpan={3}>Customer · CAD</th>
             <th className="border-l border-line px-3 py-1.5 text-center text-amber-300" colSpan={3}>Factory · USD</th>
@@ -266,12 +308,16 @@ export function FinanceTable({ rows, ledger, hasRate, today }: { rows: FinanceRo
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => {
-            const key = `${r.kind}:${r.id}`;
+          {rows.map((r, index) => {
+            const key = keyOf(r);
             const open = editing === key;
+            const on = picked.has(key);
             const old = r.kind === 'ledger' ? ledger.find((l) => l.id === r.id) : undefined;
             return [
-              <tr key={key} className={`border-b border-line/50 align-top ${open ? 'bg-surface-2/60' : 'hover:bg-surface-2/40'}`}>
+              <tr key={key} className={`border-b border-line/50 align-top ${on ? 'bg-ppc-gold/[0.08]' : open ? 'bg-surface-2/60' : 'hover:bg-surface-2/40'}`}>
+                <td className="px-3 py-3">
+                  <input type="checkbox" aria-label={`Select ${r.teamName}`} checked={on} onChange={() => undefined} onClick={(e) => toggle(index, e.shiftKey)} />
+                </td>
                 <td className="px-3 py-2.5">
                   {r.kind === 'order' ? (
                     <Link href={`/orders/${r.id}`} className="font-bold hover:text-ppc-gold">{r.teamName}</Link>
@@ -312,7 +358,7 @@ export function FinanceTable({ rows, ledger, hasRate, today }: { rows: FinanceRo
               </tr>,
               open && (
                 <tr key={`${key}:edit`} className="border-b border-line bg-surface-2/60">
-                  <td colSpan={9} className="px-3 pb-4 pt-1">
+                  <td colSpan={10} className="px-3 pb-4 pt-1">
                     {r.kind === 'order' ? <OrderEditor r={r} onDone={() => setEditing(null)} /> : old ? <LedgerEditor existing={old} defaultDate={today} onDone={() => setEditing(null)} /> : null}
                   </td>
                 </tr>
@@ -321,6 +367,8 @@ export function FinanceTable({ rows, ledger, hasRate, today }: { rows: FinanceRo
           })}
         </tbody>
       </table>
+    </div>
+    {selected.length > 0 && <SelectionBar rows={selected} onClear={() => { setPicked(new Set()); setLast(null); }} />}
     </div>
   );
 }

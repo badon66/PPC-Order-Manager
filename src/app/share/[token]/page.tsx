@@ -19,6 +19,7 @@ import { upsTrackingUrl } from '@/lib/data/update-mail';
 import { resolveAll } from '@/lib/storage';
 import { SheetNotes } from '@/components/sheet-notes';
 import { addTeamNote } from '@/app/sheet-notes-actions';
+import { FinalPhotosAnswer } from '@/components/final-photos-review';
 
 export const dynamic = 'force-dynamic';
 
@@ -88,6 +89,40 @@ export default async function SharePage({ params }: { params: Promise<{ token: s
         * bottom on purpose — the customer should read the sheet on the way
         * down — so the top of the page says what's being asked and jumps there.
         */}
+      {view.finalPhotos && (
+        <section id="finished" className={`scroll-mt-20 rounded-xl border-2 p-5 ${view.finalPhotos.answer === 'approved' ? 'border-emerald-500/60 bg-emerald-500/[0.06]' : 'border-ppc-gold bg-ppc-gold/10'}`}>
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-ppc-gold">Your jerseys are finished</p>
+          <p className="mt-2 text-lg font-bold">
+            {view.finalPhotos.answer === 'approved'
+              ? 'You approved these. They’re being packed up to ship.'
+              : view.finalPhotos.answer === 'flagged'
+                ? 'Thanks — we’ve got your note and will be in touch before anything ships.'
+                : 'Have a look, then let us know they look right.'}
+          </p>
+          {view.finalPhotos.answer === null && (
+            <p className="mt-1 text-sm text-muted">These are photos of your actual order. Once you approve, it gets packed up and shipped.</p>
+          )}
+          {view.finalPhotos.answer === 'flagged' && view.finalPhotos.note && (
+            <p className="mt-2 rounded-lg border border-line bg-surface px-3 py-2 text-sm"><span className="text-xs font-bold uppercase text-muted">You wrote: </span>“{view.finalPhotos.note}”</p>
+          )}
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {view.finalPhotos.photos.map((p) => {
+              const url = assets.find((a) => a.id === p.assetId)?.viewUrl;
+              return url ? (
+                <figure key={p.assetId} className="overflow-hidden rounded-lg border border-line bg-black/20">
+                  <a href={url} target="_blank" rel="noreferrer" title={`${p.label} — open full size`}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={url} alt={p.label} loading="lazy" className="block h-auto w-full" />
+                  </a>
+                  <figcaption className="border-t border-line/60 px-3 py-2 text-sm font-semibold">{p.label}</figcaption>
+                </figure>
+              ) : null;
+            })}
+          </div>
+          {view.finalPhotos.answer === null && <FinalPhotosAnswer token={token} submissionId={view.finalPhotos.submissionId} />}
+        </section>
+      )}
+
       {signOffOpen && (
         <div className="rounded-xl border-2 border-ppc-gold bg-ppc-gold/10 p-5">
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-ppc-gold">Ready for your sign-off</p>
@@ -236,7 +271,8 @@ export default async function SharePage({ params }: { params: Promise<{ token: s
       <BuildTypeSection sheet={view} assets={assets} />
       <AddOnsSection sheet={view} assets={assets} />
       <RosterSection sheet={view} csvHref={`/api/share/${token}/roster.csv`} />
-      <ArtworkSection sheet={view} assets={assets} />
+      {/* The finished photos have their own section at the top; the artwork gallery keeps to the artwork. */}
+      <ArtworkSection sheet={view} assets={assets.filter((a) => !(a.role === 'finished_photo' && a.groupId))} />
       <NotesSection sheet={view} />
 
       {/*

@@ -88,8 +88,10 @@ const byTime = (a: ChangeLogEntry, b: ChangeLogEntry) => a.at.localeCompare(b.at
  * `finished` = the job reached Completed or Shipped with Keenan's approval
  * (or Powerplay already moved the order past production): the full amount is
  * due. Before that, half.
+ * `potShare` = what the one pot of payments puts on this job (pool.ts); 0
+ * when working out what a job still needs BEFORE the pot.
  */
-export function jobMoneyOf(history: ChangeLogEntry[], finished: boolean): JobMoney {
+export function jobMoneyOf(history: ChangeLogEntry[], finished: boolean, potShare = 0): JobMoney {
   let cost: number | null = null;
   let shipping = 0;
   let costBy = '';
@@ -108,7 +110,9 @@ export function jobMoneyOf(history: ChangeLogEntry[], finished: boolean): JobMon
   }
   const live = payments.filter((p) => !voided.has(p.paymentId) && p.cents > 0);
   const total = (cost ?? 0) + shipping;
-  const paid = live.reduce((n, p) => n + p.cents, 0);
+  // Recorded against this job directly (the old way), plus its share of the pot (lib/factory/pool.ts).
+  const direct = live.reduce((n, p) => n + p.cents, 0);
+  const paid = direct + Math.max(0, Math.round(potShare));
   // Half, rounded UP to the cent: an odd cent is never left un-asked-for.
   const target = finished ? total : Math.ceil(total / 2);
   return {
@@ -133,8 +137,9 @@ export interface BalanceTotals {
   uncosted: number;
 }
 
-export function balanceTotals(jobs: Array<Pick<JobMoney, 'cost' | 'balance' | 'dueNow' | 'paid'>>): BalanceTotals {
-  let owed = 0, due = 0, credit = 0, paid = 0, uncosted = 0;
+export function balanceTotals(jobs: Array<Pick<JobMoney, 'cost' | 'balance' | 'dueNow' | 'paid'>>, potLeft = 0): BalanceTotals {
+  // `potLeft`: money in the pot beyond every cost (pool.ts) — paid ahead, like credit on a job.
+  let owed = 0, due = 0, credit = Math.max(0, potLeft), paid = Math.max(0, potLeft), uncosted = 0;
   for (const j of jobs) {
     if (j.cost === null) uncosted += 1;
     if (j.balance >= 0) owed += j.balance;

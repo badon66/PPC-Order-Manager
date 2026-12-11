@@ -1,8 +1,10 @@
 import { STATUS_META } from './constants';
 import { paymentLabel, paymentsOn } from './payments';
 import { orderValueOf } from './pricing';
-import { timestampDay } from './dates';
 import { parseMoney, type JobMoney } from './factory/money';
+import { healPayments, orderDay, type PoolPayment } from './factory/pool';
+
+export { orderDay };
 import type { Order } from './types';
 
 /**
@@ -41,6 +43,8 @@ export interface LedgerOrder {
 
 export interface FinanceLedger {
   orders: LedgerOrder[];
+  /** Every payment sent to the factory — one pot, laid against the jobs oldest first (lib/factory/pool.ts). */
+  payments: PoolPayment[];
 }
 
 const cents = (v: unknown): number => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 100_000_000 ? v : 0);
@@ -50,8 +54,11 @@ const isDay = (v: unknown): v is string => typeof v === 'string' && /^(19|20)\d\
 /** Whatever is stored, made whole: rows written before a field existed, or a damaged row, never break the page. */
 export function healLedger(raw: unknown): FinanceLedger {
   const list = (raw as { orders?: unknown } | null)?.orders;
-  if (!Array.isArray(list)) return { orders: [] };
+  // The payments ride in the same stored row: healed here too, so saving an old order can never drop them.
+  const payments = healPayments(raw);
+  if (!Array.isArray(list)) return { orders: [], payments };
   return {
+    payments,
     orders: list
       .filter((o): o is Record<string, unknown> => Boolean(o) && typeof o === 'object' && typeof (o as { id?: unknown }).id === 'string')
       .map((o) => ({
@@ -133,11 +140,6 @@ export interface FinanceRow {
   profit: number | null;
 }
 
-/** The day an order counts for: sent to the factory, else production start, else finished, else made. */
-export function orderDay(o: Pick<Order, 'sentToFactoryAt' | 'productionStartDate' | 'completedAt' | 'createdAt'>): string {
-  return o.sentToFactoryAt || o.productionStartDate || o.completedAt || (o.createdAt ? timestampDay(o.createdAt) : '');
-}
-
 const toCents = (dollars: number) => Math.round(dollars * 100);
 
 export function profitCents(invoice: number | null, factoryTotalUsd: number | null, usdToCad: number | null): number | null {
@@ -181,8 +183,10 @@ export function rowOfOrder(o: Order, money: JobMoney, usdToCad: number | null): 
   };
 }
 
-export function rowOfLedger(l: LedgerOrder, usdToCad: number | null): FinanceRow {
-  const owed = l.factoryCost - l.factoryPaid;
+/** `potShare`: what the pot of factory payments puts on this old order (pool.ts). */
+export function rowOfLedger(l: LedgerOrder, usdToCad: number | null, potShare = 0): FinanceRow {
+  const paid = l.factoryPaid + Math.max(0, potShare);
+  const owed = l.factoryCost - paid;
   return {
     kind: 'ledger',
     id: l.id,
@@ -198,7 +202,7 @@ export function rowOfLedger(l: LedgerOrder, usdToCad: number | null): FinanceRow
     customerOwes: l.invoiceTotal > 0 ? Math.max(0, l.invoiceTotal - l.customerPaid) : null,
     factoryCost: l.factoryCost > 0 ? l.factoryCost : null,
     factoryShipping: 0,
-    factoryPaid: l.factoryPaid,
+    factoryPaid: paid,
     factoryOwed: owed,
     // An old order is finished: whatever is left is due.
     factoryDueNow: Math.max(0, owed),
@@ -226,12 +230,13 @@ export interface FinanceTotals {
   paidUnknown: number;
 }
 
-export function totalsOf(rows: FinanceRow[]): FinanceTotals {
+/** `potLeft`: money sent to the factory beyond every cost on record — paid ahead (all-years view only). */
+export function totalsOf(rows: FinanceRow[], potLeft = 0): FinanceTotals {
   const t: FinanceTotals = {
     orders: rows.length, invoiced: 0, collected: 0, customersOwe: 0, factoryCost: 0, factoryPaid: 0, factoryOwed: 0, factoryDueNow: 0,
     profit: 0, profitOrders: 0, noInvoice: 0, noCost: 0, paidUnknown: 0,
   };
-  let credit = 0;
+  let credit = Math.max(0, potLeft);
   for (const r of rows) {
     if (r.invoice === null) t.noInvoice += 1;
     else t.invoiced += r.invoice;
@@ -250,6 +255,7 @@ export function totalsOf(rows: FinanceRow[]): FinanceTotals {
     }
   }
   // Money paid ahead on one job comes off what's owed overall — same as the factory balance page.
+  t.factoryPaid += Math.max(0, potLeft);
   t.factoryOwed = Math.max(0, t.factoryOwed - credit);
   t.factoryDueNow = Math.max(0, t.factoryDueNow - credit);
   return t;

@@ -25,7 +25,7 @@ import { CaptaincyBadge, GoalieBadge } from '@/components/captaincy';
 import { ApproveBlock } from '@/app/share/[token]/approve';
 import { Timeline } from '@/components/timeline';
 import { SendUpdatePanel } from '@/components/send-update-panel';
-import { dueUpdates, recipientOf } from '@/lib/data/customer-updates-logic';
+import { dueUpdates, recipientOf, recipientsOf } from '@/lib/data/customer-updates-logic';
 import { timelineOf } from '@/lib/data/timeline';
 import { stagePagePaths } from '@/lib/data/stage-pages';
 import { mailInputFor } from '@/lib/customer-updates';
@@ -50,7 +50,8 @@ import { factoryActivityOf, isFactoryJob } from '@/lib/factory/steps';
 import { jobCardOf } from '@/lib/factory/board';
 import { balanceRowOf } from '@/lib/factory/balance';
 import { FactoryMoneySummary } from '@/components/factory/money-summary';
-import { SendMoneyForm } from '@/components/factory/send-money';
+import { loadPool } from '@/lib/factory/pool-load';
+import { finalPhotosOf } from '@/lib/final-photos';
 
 /** Shown with Number Details, hidden from the gallery below. Same split as the share sheet. */
 const NUMBER_ROLES: AssetRole[] = ['number_reference', 'number_reference_home', 'number_reference_away'];
@@ -152,7 +153,8 @@ export default async function OrderDetail({ params }: { params: Promise<{ id: st
   // What the factory has done on this job, from the same history.
   const factory = factoryActivityOf(history);
   // What this job costs at the factory and what's been paid — Keenan's eyes only.
-  const factoryMoney = factoryLink ? balanceRowOf(order, jobCardOf(order, roster, history), settings) : null;
+  // Payments are one pot paying the oldest order first, so this order's share depends on the others.
+  const factoryMoney = factoryLink ? balanceRowOf(order, jobCardOf(order, roster, history, (await loadPool()).shares.get(order.id) ?? 0), settings) : null;
   const openSheetNotes = sheetNotes.filter(isOpenNote).length;
   // Each open note's proposed changes, read against the order as it is right now.
   const noteViews = Object.fromEntries(
@@ -214,11 +216,10 @@ export default async function OrderDetail({ params }: { params: Promise<{ id: st
       {order.enquiry && <EnquiryCard enquiry={order.enquiry} />}
 
       <Section id="factory" title={`Factory${factory.state.pending ? ' — needs your approval' : factory.unread ? ` (${factory.unread} new)` : ''}`}>
-        <FactoryAdminPanel orderId={order.id} state={factory.state} items={factory.items} unread={factory.unread} jobUrl={factoryLink} />
+        <FactoryAdminPanel orderId={order.id} state={factory.state} items={factory.items} unread={factory.unread} jobUrl={factoryLink} photos={finalPhotosOf(history)} customerEmail={recipientOf(order)} shareUrl={shareLink} />
         {factoryMoney && (
           <div className="mt-4 space-y-3 border-t border-line pt-4">
             <FactoryMoneySummary row={factoryMoney} usdToCad={settings.usdToCad} />
-            <SendMoneyForm jobs={[]} fixedJob={order.id} />
           </div>
         )}
       </Section>
@@ -336,7 +337,8 @@ export default async function OrderDetail({ params }: { params: Promise<{ id: st
             <p className="mb-2 text-xs font-medium text-muted">Customer emails</p>
             <SendUpdatePanel
               orderId={order.id}
-              to={recipientOf(order)}
+              recipients={recipientsOf(order)}
+              contactEmail={order.contactEmail ?? ''}
               due={due}
               sent={order.customerEmails}
               preview={preview}

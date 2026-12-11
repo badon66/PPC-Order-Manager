@@ -483,6 +483,25 @@ export async function setSheetNoteArchived(orderId: string, noteId: string, arch
   revalidatePath('/orders');
 }
 
+/**
+ * Archive an order from the board's quick menu, or bring it back (Keenan,
+ * 2026-12-10). It only hides the card: the order, its links, its money and
+ * its place on the factory's dashboard are untouched.
+ */
+export async function setOrderArchived(orderId: string, archived: boolean): Promise<SaveResult> {
+  await requireRole('staff');
+  const actor = await currentActor();
+  try {
+    await repo.updateOrder(orderId, { archivedAt: archived ? new Date().toISOString() : null }, actor);
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+  revalidatePath('/orders');
+  revalidatePath('/queue');
+  revalidatePath(`/orders/${orderId}`);
+  return { ok: true };
+}
+
 export async function deleteOrder(orderId: string) {
   await requireRole('admin');
   const actor = await currentActor();

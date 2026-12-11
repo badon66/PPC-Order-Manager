@@ -477,6 +477,24 @@ Powerplay ✓". Never put `approvedNotes` in `EDITABLE`.
   but no screen calls it — don't add a Delete button back.
 Confirms use `components/confirm-dialog.tsx`.
 
+**An order can be archived from the board's quick menu** (2026-12-10):
+`Order.archivedAt`, `setOrderArchived`, a confirm first. It hides the card
+from the board and the production queue and NOTHING else — the order page,
+its links, Finances, the factory's dashboard and the factory balance all
+still have it (the board's factory strip and approvals read `everything`,
+not the filtered `all`). `/orders?archived=1` lists them; the quick menu
+there says "Bring back to the board". The board's own money panels leave
+archived orders out.
+
+**Several email addresses on one order** (2026-12-10): `Order.extraEmails`
+beside `contactEmail`; `recipientsOf` is the list, `recipientOf` the To
+line. The send panel (`Recipients` in send-update-panel.tsx) shows each with
+a tick box and links / unlinks addresses (`setOrderExtraEmails`,
+`cleanExtraEmails`). A send goes to the ticked ones — `pickRecipients`
+keeps only addresses linked to the order, so the browser can't add one.
+Automatic emails (sign-off receipt, finished photos) go to all of them.
+Never on a sheet.
+
 **Comment mode on a phone** (2026-12-02): tap → the thing is outlined with a
 broken line (`ppc-note-selected`) and the note box is a strip fixed to the
 bottom of the screen, not a box on the sheet. The textarea is 16px there and
@@ -566,6 +584,38 @@ sections (`flex-col lg:flex-row`), never beside them. Check new pages at 390px.
   Shipped → tracking number + Shipped. Never backwards, never a blank over
   a tracking number. An approval names its request id, so approving twice
   or approving a withdrawn request does nothing.
+- **Finishing a job = submitting photos** (Keenan, 2026-12-10;
+  `lib/final-photos.ts` pure + `tests/factory/final-photos.test.ts`).
+  Completed is NOT tapped any more (`setFactoryStep('completed')` refuses;
+  only Shipped is in `GATED_STEPS`). The job page's Finished photos panel
+  (`components/factory/photos.tsx`) has a slot for each garment on the order
+  — per set: jersey front, jersey back, socks, pant shells, only what that
+  set has (`photoSlotsOf`). A photo is a `finished_photo` asset whose
+  `groupId` is the slot key, uploaded through
+  `api/factory/jobs/[id]/upload` (factory cookie, that job only, images
+  only) and attached by `attachFactoryPhoto` (slot must be one the order asks
+  for; file must be in our storage). Any slot can be marked "not needed".
+  SUBMIT PHOTOS (`submitFactoryPhotos`, after a "these go straight to the
+  customer" confirm) is the ONE factory action that changes the order, and
+  only through `orderPatchOnApproval` (production finished; In Production →
+  Waiting for Final Approval). It then emails the customer AUTOMATICALLY —
+  the only email besides the sign-off receipt that goes without Keenan
+  pressing Send (`final-photos-mail.ts`; photos + a link to their sheet; no
+  price, no payment ask, no date) — and tells Keenan. No customer email on
+  the order → nothing is sent and Keenan is told to send the link himself.
+  THE CUSTOMER answers on `/share/<token>#finished`: approve, or "something
+  looks wrong" + a note (`answerFinalPhotos`; names the current submission;
+  first answer stands). Photos uploaded but not yet submitted are NOT in
+  `publicViewOf`. A flag reopens the slots so the factory can replace and
+  send again (a new submission voids the old answer).
+  SHIPPED is refused until `canShip`: the customer approved, or Keenan
+  pressed "Let the factory ship without their approval" on the order page
+  (`setShipReleased`). Shipped also needs a tracking number OR the "I'll add
+  it later" tick; with the tick, a banner stays on the factory's dashboard
+  and job page (`card.trackingMissing`, jump to `#tracking`) until
+  `setFactoryTracking` supplies it. Shipped still needs Keenan's Approve.
+  All of it is append-only history (`final_*` actions) except the photos
+  themselves and that one order patch.
 - **Reminders ("To do")** are derived from the job (`remindersFor`), never
   stored. An order Powerplay already moved past production counts as
   finished whatever the factory's steps say.
@@ -626,14 +676,36 @@ sections (`flex-col lg:flex-row`), never beside them. Check new pages at 390px.
   invoice and customer-paid through `updateOrder`; the factory's cost as a
   `factory_cost` / `factory_shipping` history entry marked `POWERPLAY_COST`
   — either Keenan or the factory can set it, the latest wins, and the factory
-  is told ("Powerplay set your cost…"). "I sent the factory" is
-  `recordFactoryPayment`.
+  is told ("Powerplay set your cost…").
 - **Old orders** (`LedgerOrder`) live in `app_settings` row `finance-ledger`
   (`getFinanceLedger` / `saveFinanceLedger`, healed by `healLedger`) — NOT in
   the orders table, so they are never on the board, the queue or the factory's
   dashboard, and not in `/balance` (that page is the balance the factory also
   sees). Totals only: invoice, customer paid, factory cost, paid to factory.
   Archive, never delete. Showing them to the factory is a later decision.
+- **Payments to the factory are ONE POT** (Keenan, 2026-12-05;
+  `lib/factory/pool.ts` pure + `tests/factory/pool.test.ts`, loader in
+  `pool-load.ts`). He sends a chunk, not a wire per order. "I sent money"
+  (`recordPoolPayment`: amount, the day sent — back-datable — and a note)
+  appends to `payments` in the `finance-ledger` row; nothing is pinned to a
+  job. Every read lays the pot against ALL jobs — factory orders by
+  `orderDay`, and the old orders — OLDEST FIRST, each filled completely
+  before the next (`sharePot`); a job with no cost takes nothing, and when a
+  cost is added or changed the same money re-settles. Beyond every cost =
+  "paid ahead". Each job's share is passed into `jobCardOf(..., potShare)` /
+  `jobMoneyOf(..., potShare)`, so the Finances tab, `/balance`, the board
+  strip, the order page AND the factory's dashboard all show the same paid
+  and owed. Undo voids a payment (`voidedAt`; kept, can be put back).
+  Any amount is accepted. `healLedger` carries the payments, so saving an old
+  order can't drop them — keep it that way. The factory's pages read the
+  ledger ONLY through `pool.ts` (payments, and each old order's date and
+  cost — never its name or customer money) and list the payments ("Payments
+  from Powerplay"). Payments recorded per job before this (`factory_payment`
+  history) still count on that job, ahead of the pot; the per-job
+  "I sent money" forms and `allocatePayment`'s use are gone.
+- **Tick lines to add them up**: a checkbox per line (shift-click for a
+  range, the header box for all) and a bar at the bottom with the selected
+  lines' totals (`totalsOf`) and what they leave out.
 - `customerPaid` is MONEY: on no sheet (leak test), and a test fails if
   anything under `/factory`, `/share` or `/roster` imports the finance code.
 - The header is at its limit on a phone: Finances is "$" and Lock is a

@@ -4,6 +4,8 @@ import { inYear, sortRows, totalsOf, yearsOf, type FinanceSort } from '@/lib/fin
 import { usd } from '@/lib/factory/money';
 import { today } from '@/lib/dates';
 import { AddOldOrder, ArchivedOldOrders, FinanceTable } from '@/components/finance-table';
+import { SendMoneyForm } from '@/components/factory/send-money';
+import { PaymentsList } from '@/components/factory/payments-list';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,14 +26,15 @@ const SORTS: Array<[FinanceSort, string]> = [
 
 export default async function FinancesPage({ searchParams }: { searchParams: Promise<{ year?: string; sort?: string }> }) {
   const sp = await searchParams;
-  const { rows: all, ledger, settings } = await loadFinances();
+  const { rows: all, ledger, settings, pool } = await loadFinances();
   const now = today();
   const years = yearsOf(all);
   // This year by default — "my finances for the year" — when there's anything in it.
   const year = sp.year === 'all' || (sp.year && years.includes(sp.year)) ? sp.year : years.includes(now.slice(0, 4)) ? now.slice(0, 4) : 'all';
   const sort = (SORTS.find(([k]) => k === sp.sort)?.[0] ?? 'newest') as FinanceSort;
   const rows = sortRows(inYear(all, year), sort);
-  const t = totalsOf(rows);
+  // Money sent beyond every cost on record is "paid ahead": it belongs to no year, so it only shows under All years.
+  const t = totalsOf(rows, year === 'all' ? pool.left : 0);
   const rate = settings.usdToCad;
   const undated = all.filter((r) => !r.date).length;
   const link = (y: string, s: FinanceSort) => `/finances?year=${y}${s === 'newest' ? '' : `&sort=${s}`}`;
@@ -84,6 +87,24 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
           {missing.join(', ')}. Press Edit on a line to fill it in.
         </p>
       )}
+
+      <section className="rounded-xl border border-line bg-surface">
+        <div className="p-4">
+          <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-ppc-gold">I sent the factory money</h2>
+          <SendMoneyForm today={now} />
+          <p className="mt-2 text-xs text-muted">
+            Not tied to an order. Everything you enter goes into one pot that pays your <span className="font-semibold text-foreground">oldest order first</span>, in full, then the next —
+            worked out again whenever a cost is added or changed. Nothing counts as paid until it&apos;s entered here.
+            {pool.left > 0 && <span className="font-semibold text-emerald-300"> {usd(pool.left)} USD is paid ahead (more sent than the costs on record).</span>}
+          </p>
+        </div>
+        <details className="border-t border-line" open={pool.payments.length > 0 && pool.payments.length <= 6}>
+          <summary className="cursor-pointer px-4 py-2 text-sm font-semibold text-muted hover:text-ppc-gold">
+            Payments entered ({pool.payments.filter((p) => !p.voidedAt).length}) · {usd(pool.pot)} USD sent in all
+          </summary>
+          <PaymentsList payments={pool.payments} />
+        </details>
+      </section>
 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <AddOldOrder defaultDate={now} />

@@ -13,7 +13,7 @@ export function ConfirmDialog({ title, children, actions, onClose }: { title: st
     return () => document.removeEventListener('keydown', key);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/70 p-3 sm:items-center" onClick={onClose}>
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/70 p-3 sm:items-center" onClick={(e) => { e.stopPropagation(); onClose(); }}>
       <div role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()} className="w-full max-w-md rounded-xl border border-ppc-gold/60 bg-surface p-4 shadow-2xl">
         <p className="text-base font-bold">{title}</p>
         {children && <div className="mt-1.5 text-sm text-muted">{children}</div>}

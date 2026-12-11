@@ -2,7 +2,8 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { ackFactoryActivity, approveFactoryStep, declineFactoryStep } from '@/app/orders/factory-admin-actions';
+import { ackFactoryActivity, approveFactoryStep, declineFactoryStep, setShipReleased } from '@/app/orders/factory-admin-actions';
+import type { FinalPhotosState } from '@/lib/final-photos';
 import { FACTORY_STEPS, FACTORY_STEP_LABEL, type FactoryActivity, type FactoryState } from '@/lib/factory/steps';
 import { formatLong, formatTimestamp } from '@/lib/dates';
 
@@ -19,7 +20,14 @@ export function FactoryAdminPanel({
   items,
   unread,
   jobUrl,
+  photos,
+  customerEmail,
+  shareUrl,
 }: {
+  /** The finished photos and the customer's answer to them. */
+  photos: FinalPhotosState;
+  customerEmail: string;
+  shareUrl: string;
   orderId: string;
   state: FactoryState;
   items: FactoryActivity[];
@@ -104,6 +112,41 @@ export function FactoryAdminPanel({
               </button>
             </div>
           )}
+        </div>
+      )}
+
+      {(photos.submission || photos.released) && (
+        <div className={`rounded-lg border p-3 text-sm ${photos.answer === 'flagged' ? 'border-2 border-red-500/70 bg-red-500/10' : photos.answer === 'approved' ? 'border-emerald-500/50 bg-emerald-500/[0.06]' : 'border-amber-400/50 bg-amber-400/[0.06]'}`}>
+          <p className="font-bold">
+            {photos.answer === 'approved'
+              ? 'The customer approved the finished photos. The factory can ship.'
+              : photos.answer === 'flagged'
+                ? 'The customer flagged a problem with the finished photos. Shipping is on hold.'
+                : photos.submission
+                  ? 'Finished photos are with the customer. Waiting for them to approve.'
+                  : 'Released for shipping.'}
+          </p>
+          {photos.submission && (
+            <p className="mt-0.5 text-xs text-muted">
+              Submitted by {photos.submission.by} · {formatTimestamp(photos.submission.at)}
+              {photos.answeredAt ? ` · answered ${formatTimestamp(photos.answeredAt)}` : ''}
+              {!customerEmail ? ' · NO CUSTOMER EMAIL ON THIS ORDER — they were not emailed.' : ` · emailed to ${customerEmail}`}
+            </p>
+          )}
+          {photos.answer === 'flagged' && photos.note && <p className="mt-2 rounded border border-line bg-surface px-3 py-2">“{photos.note}”</p>}
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+            <a href={`${shareUrl}#finished`} target="_blank" rel="noreferrer" className="font-semibold text-ppc-gold hover:underline">See what the customer sees →</a>
+            {photos.answer !== 'approved' && (
+              <button
+                type="button" disabled={pending}
+                onClick={() => run(() => setShipReleased(orderId, !photos.released), photos.released ? 'Release taken back.' : 'Released: the factory can ship.')}
+                className="rounded border border-line px-2 py-1 font-semibold text-muted hover:border-ppc-gold/60 hover:text-ppc-gold disabled:opacity-50"
+              >
+                {photos.released ? 'Take back the release (wait for the customer)' : 'Let the factory ship without their approval'}
+              </button>
+            )}
+            {photos.released && photos.answer !== 'approved' && <span className="font-semibold text-amber-200">Released by you — the factory can ship.</span>}
+          </div>
         </div>
       )}
 

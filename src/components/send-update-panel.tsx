@@ -8,7 +8,7 @@ import {
   type CustomerEmailRecord, type MockupVersion, type PaymentKind, type UpdateStage, type ViewableAsset,
 } from '@/lib/types';
 import { formatTimestamp } from '@/lib/dates';
-import { sendUpdateAction } from '@/app/orders/[id]/update-actions';
+import { sendUpdateAction, setOrderExtraEmails } from '@/app/orders/[id]/update-actions';
 import { markUpdateSentAction } from '@/app/orders/mark-sent-action';
 import { useRouter } from 'next/navigation';
 import { FinishedPhotos } from '@/components/finished-photos';
@@ -58,7 +58,8 @@ function paymentKindFromDetail(detail: string | undefined): PaymentKind | null {
  */
 export function SendUpdatePanel({
   orderId,
-  to,
+  recipients,
+  contactEmail,
   due,
   sent,
   preview,
@@ -66,7 +67,10 @@ export function SendUpdatePanel({
   showPhotos,
 }: {
   orderId: string;
-  to: string;
+  /** Every address linked to the order: the contact's first, then the extras. */
+  recipients: string[];
+  /** The contact's own address (changed on the order form, not here). */
+  contactEmail: string;
   due: DueUpdate[];
   sent: CustomerEmailRecord[];
   /** Everything the composer needs except the amount, which is typed here. */
@@ -76,6 +80,10 @@ export function SendUpdatePanel({
   /** Whether the finished-photos control belongs on this order yet — from `waiting_for_final_approval` onward. */
   showPhotos: boolean;
 }) {
+  // Who this send goes to: every linked address is ticked until Keenan unticks it.
+  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
+  const picked = recipients.filter((r) => !off.has(r));
+  const to = picked.join(', ');
   const storageKey = `ppc-updates-hidden-${orderId}`;
   const [hidden, setHidden] = useState<Set<UpdateStage>>(new Set());
   const loadedHidden = useRef(false);
@@ -182,6 +190,7 @@ export function SendUpdatePanel({
           alreadyPaid: opts.alreadyPaid,
           mockupVersion: opts.mockupVersion,
           productionDaysAgo,
+          to: picked,
         });
         setMsg({ stage, text: r.ok ? (r.note ? `Sent. ${r.note}` : 'Sent.') : r.error ?? 'Could not send', ok: r.ok });
       } finally {
@@ -201,6 +210,7 @@ export function SendUpdatePanel({
 
   return (
     <div className="space-y-3">
+      <Recipients orderId={orderId} recipients={recipients} contactEmail={contactEmail} off={off} setOff={setOff} />
       {visible.map((d) => {
         // The server-side preview always has an empty `photos` — see the doc
         // comment on `mailInputFor` — so the "attached" line never shows here
@@ -221,7 +231,7 @@ export function SendUpdatePanel({
         });
         const sending = inFlight === d.stage;
         const askAmount = d.needsAmount && !paidAlready;
-        const canSend = !d.blocked && (!askAmount || (amount[d.stage] ?? '').trim().length > 0);
+        const canSend = !d.blocked && picked.length > 0 && (!askAmount || (amount[d.stage] ?? '').trim().length > 0);
         return (
           <div key={d.stage} className="rounded-xl border border-ppc-gold/50 bg-ppc-gold/5 p-4">
             <p className="text-xs font-bold uppercase tracking-wide text-ppc-gold">Email the customer?</p>
@@ -567,6 +577,82 @@ function AmountInput({ id, value, onChange, className = '' }: {
         onChange={(e) => onChange(e.target.value.replace(/^\s*\$\s*/, ''))}
         style={{ paddingLeft: '1.6rem' }}
       />
+    </div>
+  );
+}
+
+/**
+ * Who gets the email. Every address linked to the order with a tick box —
+ * untick one to leave it off this send — and a box to link another address
+ * (a second manager, the treasurer). The ticks are for this visit; the linked
+ * addresses are saved on the order.
+ */
+function Recipients({
+  orderId, recipients, contactEmail, off, setOff,
+}: {
+  orderId: string;
+  recipients: string[];
+  contactEmail: string;
+  off: ReadonlySet<string>;
+  setOff: (next: ReadonlySet<string>) => void;
+}) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [adding, setAdding] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const main = contactEmail.trim().toLowerCase();
+  const extras = recipients.filter((r) => r.toLowerCase() !== main);
+
+  const save = (list: string[], after?: () => void) =>
+    start(async () => {
+      setError(null);
+      const r = await setOrderExtraEmails(orderId, list);
+      if (!r.ok) return setError(r.error ?? 'Could not save that address.');
+      after?.();
+      router.refresh();
+    });
+
+  return (
+    <div className="rounded-xl border border-line bg-surface-2/60 p-3">
+      <p className="text-xs font-bold uppercase tracking-wide text-muted">Send to</p>
+      {recipients.length === 0 ? (
+        <p className="mt-1 text-sm text-amber-200">No email address on this order yet. Add the contact&apos;s on the order form, or link one here.</p>
+      ) : (
+        <ul className="mt-1.5 space-y-1">
+          {recipients.map((r) => {
+            const isMain = r.toLowerCase() === main;
+            return (
+              <li key={r} className="flex flex-wrap items-center gap-2 text-sm">
+                <label className="flex min-w-0 items-center gap-2">
+                  <input
+                    type="checkbox" checked={!off.has(r)}
+                    onChange={(e) => { const next = new Set(off); if (e.target.checked) next.delete(r); else next.add(r); setOff(next); }}
+                  />
+                  <span className="break-all font-semibold">{r}</span>
+                </label>
+                {isMain ? (
+                  <span className="text-xs text-muted">contact on the order</span>
+                ) : (
+                  <button type="button" disabled={pending} onClick={() => save(extras.filter((x) => x !== r))} className="text-xs font-semibold text-muted hover:text-red-300 disabled:opacity-50">Unlink</button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {recipients.length > 0 && recipients.every((r) => off.has(r)) && <p className="mt-1 text-xs font-semibold text-amber-200">Tick at least one address to send.</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <input
+          type="email" value={adding} onChange={(e) => setAdding(e.target.value)} placeholder="Link another email address" aria-label="Link another email address"
+          onKeyDown={(e) => { if (e.key === 'Enter' && adding.trim()) save([...extras, adding], () => setAdding('')); }}
+          className="min-w-0 flex-1 text-sm"
+        />
+        <button type="button" disabled={pending || !adding.trim()} onClick={() => save([...extras, adding], () => setAdding(''))} className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold hover:border-ppc-gold/60 hover:text-ppc-gold disabled:opacity-50">
+          {pending ? 'Saving…' : 'Link it'}
+        </button>
+      </div>
+      {error && <p className="mt-1 text-xs font-semibold text-red-300">{error}</p>}
+      <p className="mt-1.5 text-xs text-muted">Ticked addresses get the emails you send from here. The automatic ones (the sign-off receipt, the finished photos) go to every linked address.</p>
     </div>
   );
 }

@@ -36,7 +36,9 @@ test('ordinary steps move at once; the state is the last move, whatever order th
   assert.equal(s.pending, null);
   assert.deepEqual(planStepChange(s, 'in_production'), { kind: 'move' });
   assert.equal(planStepChange(s, 'prepping').kind, 'none');
-  assert.deepEqual(planStepChange(s, 'completed'), { kind: 'request' });
+  // Completed is no longer a request: it's reached by submitting the finished photos (the action refuses a tap).
+  assert.deepEqual(planStepChange(s, 'completed'), { kind: 'move' });
+  assert.deepEqual(planStepChange(s, 'shipped'), { kind: 'request' });
   assert.deepEqual(planStepChange(s, 'shipped'), { kind: 'request' });
 });
 

@@ -2,6 +2,7 @@ import type { ChangeLogEntry, Order, OrderStatus } from '@/lib/types';
 import { STATUS_META } from '@/lib/constants';
 import { formatLong } from '@/lib/dates';
 import { MONEY_ACTIONS, usd } from './money';
+import { FINAL_PHOTO_ACTIONS } from '@/lib/final-photos';
 
 /**
  * Where a job is at the factory (Keenan, 2026-11-25).
@@ -31,8 +32,13 @@ export const FACTORY_STEP_LABEL: Record<FactoryStep, string> = {
   shipped: 'Shipped',
 };
 
-/** The two that need Keenan's approval before they count. */
-export const GATED_STEPS: readonly FactoryStep[] = ['completed', 'shipped'];
+/**
+ * Needs Keenan's approval before it counts. Shipped only (2026-12-10):
+ * Completed is no longer tapped — the factory reaches it by submitting the
+ * finished photos (lib/final-photos.ts), which goes straight to the customer.
+ * A Completed REQUEST made before that change is still honoured (`pending`).
+ */
+export const GATED_STEPS: readonly FactoryStep[] = ['shipped'];
 
 export const isFactoryStep = (v: unknown): v is FactoryStep => (FACTORY_STEPS as readonly string[]).includes(v as string);
 export const isGated = (s: FactoryStep) => GATED_STEPS.includes(s);
@@ -43,6 +49,8 @@ export const FACTORY_ACTIONS = [
   'factory_finish_date', 'factory_seen', 'factory_ack',
   // The money between Powerplay and the factory rides in the same history (lib/factory/money.ts).
   ...MONEY_ACTIONS,
+  // So do the finished photos and the customer's answer to them (lib/final-photos.ts).
+  ...FINAL_PHOTO_ACTIONS,
 ] as const;
 
 export interface PendingStep {
@@ -193,6 +201,10 @@ export function factoryActivityOf(history: ChangeLogEntry[]): { items: FactoryAc
       const to = Number(h.toValue ?? 0);
       text = to > 0 ? `Extra shipping: ${usd(to)} USD` : 'Removed the extra shipping';
     }
+    else if (h.action === 'final_photos_submitted') text = `Submitted ${h.toValue ?? ''} finished photos — emailed to the customer to approve`.replace('  ', ' ');
+    else if (h.action === 'final_photos_approved') text = 'The customer approved the finished photos';
+    else if (h.action === 'final_photos_flagged') text = `The customer flagged a problem with the photos${h.fromValue ? `: “${h.fromValue.slice(0, 140)}”` : ''}`;
+    else if (h.action === 'final_tracking_later' && h.toValue === '1') text = 'Marked Shipped without a tracking number — will add it later';
     if (text === null) continue;
     items.push({ id: h.id, at: h.at, by: h.actorName, text, needsApproval: state.pending?.id === h.id });
   }

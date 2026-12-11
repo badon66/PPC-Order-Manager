@@ -801,6 +801,18 @@ export interface Order {
    * Keenan only, never on a sheet (tests/money/leak.test.ts).
    */
   customerPaid: number | null;
+  /**
+   * Put aside by Keenan from the board's quick menu (2026-12-10): hidden from
+   * the board and the production queue, nothing else. Not a delete — it's
+   * still an order everywhere else (finances, the factory, its links) and
+   * comes back with one press. ISO instant, or null.
+   */
+  archivedAt: string | null;
+  /**
+   * More people to email about this order, besides `contactEmail` (a second
+   * manager, a treasurer). Keenan ticks who gets each email. Never on a sheet.
+   */
+  extraEmails: string[];
 
   /** The day it was marked Completed. Stamped by `stampCompletion`; editable to correct. */
   completedAt: CalendarDate | null;
@@ -1127,6 +1139,13 @@ export type ChangeAction =
   | 'page_note_approved'
   /** Keenan turned a team's submission down; nothing of it reached the order. */
   | 'submission_declined'
+  /** Finished photos and the customer's OK on them — see lib/final-photos.ts. */
+  | 'final_photo_skip'
+  | 'final_photos_submitted'
+  | 'final_photos_approved'
+  | 'final_photos_flagged'
+  | 'final_ship_released'
+  | 'final_tracking_later'
   | 'submission_archived'
   | 'submission_restored'
   /** The factory's dashboard — see lib/factory/steps.ts. */

@@ -3,12 +3,14 @@
 import { revalidatePath } from 'next/cache';
 import { currentActor, requireRole } from '@/lib/auth';
 import { sendCustomerUpdate } from '@/lib/customer-updates';
+import { repo } from '@/lib/data';
+import { cleanExtraEmails, isEmail } from '@/lib/data/customer-updates-logic';
 import { MOCKUP_VERSIONS, PAYMENT_KINDS, UPDATE_STAGES, type MockupVersion, type PaymentKind, type UpdateStage } from '@/lib/types';
 
 export async function sendUpdateAction(
   orderId: string,
   stage: UpdateStage,
-  input: { amount?: string; howToPay?: string; force?: boolean; paymentKind?: PaymentKind; alreadyPaid?: boolean; mockupVersion?: MockupVersion; productionDaysAgo?: number },
+  input: { amount?: string; howToPay?: string; force?: boolean; paymentKind?: PaymentKind; alreadyPaid?: boolean; mockupVersion?: MockupVersion; productionDaysAgo?: number; to?: string[] },
 ): Promise<{ ok: boolean; error?: string; note?: string }> {
   await requireRole('staff');
   const actor = await currentActor();
@@ -26,7 +28,8 @@ export async function sendUpdateAction(
     ) {
       return { ok: false, error: 'Days in production has to be a whole number from 0 to 120' };
     }
-    const r = await sendCustomerUpdate(orderId, stage, { ...input, alreadyPaid: input.alreadyPaid === true }, actor);
+    const to = Array.isArray(input.to) ? input.to.filter((t): t is string => typeof t === 'string').slice(0, 20) : undefined;
+    const r = await sendCustomerUpdate(orderId, stage, { ...input, to, alreadyPaid: input.alreadyPaid === true }, actor);
     revalidatePath(`/orders/${orderId}`);
     revalidatePath(`/orders/${orderId}/history`);
     return r.sent ? { ok: true, note: r.note } : { ok: false, error: r.reason };
@@ -34,4 +37,23 @@ export async function sendUpdateAction(
     console.error(`[updates] sendUpdateAction failed for ${orderId}/${stage}: ${(e as Error).message}`);
     return { ok: false, error: (e as Error).message };
   }
+}
+
+/**
+ * The extra addresses linked to an order (besides the contact's own). The
+ * whole list is sent each time; it is cleaned here — real addresses, no
+ * repeats, capped — so nothing else can be stored.
+ */
+export async function setOrderExtraEmails(orderId: string, emails: string[]): Promise<{ ok: boolean; error?: string; rejected?: string[] }> {
+  await requireRole('staff');
+  const actor = await currentActor();
+  const order = await repo.getOrderRow(orderId);
+  if (!order) return { ok: false, error: 'Order not found.' };
+  const asked = (Array.isArray(emails) ? emails : []).map((e) => String(e ?? '').trim()).filter(Boolean);
+  const clean = cleanExtraEmails(asked, order.contactEmail ?? '');
+  const rejected = asked.filter((a) => !isEmail(a));
+  if (rejected.length) return { ok: false, error: `That doesn't look like an email address: ${rejected[0]}`, rejected };
+  await repo.updateOrder(orderId, { extraEmails: clean }, actor);
+  revalidatePath(`/orders/${orderId}`);
+  return { ok: true };
 }

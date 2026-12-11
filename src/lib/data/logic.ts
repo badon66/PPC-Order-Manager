@@ -1,4 +1,5 @@
 import type { CalendarDate } from '@/lib/dates';
+import { finalPhotosPublicOf } from '@/lib/final-photos';
 import { NOTE_FROM_LABEL, type ArchiveReason, type NoteAnchor, type NoteFrom, type PageNote } from '@/lib/page-notes';
 import type {
   ApprovalRecord, AppSettings, ChangeLogEntry, ClientLinkSections, ClientRosterSubmission, ExtraJersey, Order, OrderAsset, OrderStatus, RosterEntry, RosterVersion, SubmissionChange, SubmittedContact,
@@ -63,6 +64,8 @@ export function healOrder(o: Order): Order {
   o.goaliePantReversedLogos ??= false;
   o.orderValue ??= null;
   o.customerPaid ??= null;
+  o.archivedAt ??= null;
+  o.extraEmails ??= [];
   o.completedAt ??= null;
   o.paymentsReceived ??= null;
   o.sentToFactoryAt ??= null;
@@ -886,6 +889,7 @@ export function publicViewOf(
   submissions: ClientRosterSubmission[] = [],
 ): PublicOrderView {
   const reminder = clientFormReminder(o);
+  const finalPhotos = finalPhotosPublicOf(o, assets, history);
   return {
     ...buildSheetOf(o, roster),
     // The customer reads only what Keenan marked for everyone.
@@ -894,7 +898,10 @@ export function publicViewOf(
     datePaid: o.datePaid,
     googleDriveLink: o.googleDriveLink,
     // The font file is a licensed asset, not something the customer ordered.
-    assets: assets.filter((a) => a.role !== 'font'),
+    // The font file is licensed, not theirs. And a finished photo the factory has uploaded but not
+    // yet SUBMITTED is not theirs to see either: it reaches this page only once it's been sent.
+    assets: assets.filter((a) => a.role !== 'font' && !(a.role === 'finished_photo' && a.groupId && !finalPhotos)),
+    finalPhotos,
     requestApproval: approvalOpen(o),
     approvalRecord: o.approvalRecord,
     // No stage URLs here: the /share sheet is circulated widely, and a stage

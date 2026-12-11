@@ -10,7 +10,9 @@ import { statusAfterApproval } from '@/lib/data/customer-updates-logic';
 import { sendCustomerUpdate } from '@/lib/customer-updates';
 import { rosterVerificationOf } from '@/lib/roster-versions';
 import { cleanSubmission } from '@/lib/data/submission-logic';
-import { CLIENT_SHIPPED_MESSAGE, clientDetailsLocked, isClientLockedError } from '@/lib/data/logic';
+import { CLIENT_SHIPPED_MESSAGE, clientDetailsLocked, isClientLockedError, logEntry } from '@/lib/data/logic';
+import { FLAG_NOTE_MAX } from '@/lib/final-photos';
+import { notifyKeenanFinalPhotos } from '@/lib/final-photos-mail';
 import type { SubmittedContact } from '@/lib/types';
 
 /**
@@ -187,5 +189,48 @@ export async function approveOrder(
   revalidatePath(`/share/${token}`);
   revalidatePath(`/roster/${token}`);
   revalidatePath(`/orders/${view.orderId}`);
+  return { ok: true };
+}
+
+/**
+ * The customer's answer to their finished photos: approve, or flag a problem
+ * with a note. The share token is the credential, as for the sign-off. It
+ * must name the submission that's CURRENT (photos re-sent since the page was
+ * opened → reload), and only the first answer counts. Appends to history and
+ * emails Keenan; it changes nothing on the order.
+ */
+export async function answerFinalPhotos(
+  token: string,
+  submissionId: string,
+  answer: 'approve' | 'flag',
+  noteRaw = '',
+): Promise<{ ok: boolean; error?: string }> {
+  const view = await repo.getByShareToken(String(token ?? ''));
+  if (!view) return { ok: false, error: 'This link is no longer active.' };
+  const photos = view.finalPhotos;
+  if (!photos) return { ok: false, error: 'There are no finished photos to answer yet.' };
+  if (photos.submissionId !== submissionId) return { ok: false, error: 'The photos were updated. Reload the page and look again.' };
+  if (photos.answer) return { ok: false, error: 'You have already answered. Reload the page.' };
+  if (answer !== 'approve' && answer !== 'flag') return { ok: false, error: 'Choose approve, or tell us what looks wrong.' };
+  const note = String(noteRaw ?? '').trim().slice(0, FLAG_NOTE_MAX);
+  if (answer === 'flag' && !note) return { ok: false, error: 'Tell us what looks wrong first.' };
+
+  await repo.appendLog([
+    logEntry({
+      orderId: view.orderId,
+      action: answer === 'approve' ? 'final_photos_approved' : 'final_photos_flagged',
+      field: submissionId,
+      fromValue: answer === 'flag' ? note : '',
+      summary: answer === 'approve' ? 'Customer approved the finished photos' : `Customer flagged a problem with the finished photos: ${note}`,
+      actorEmail: '',
+      actorName: 'Team (order sheet)',
+    }),
+  ]);
+  await notifyKeenanFinalPhotos(
+    view.orderId, view.teamName,
+    answer === 'approve' ? 'the customer APPROVED the finished photos — the factory can ship' : 'the customer FLAGGED A PROBLEM with the finished photos — shipping is on hold',
+    answer === 'flag' ? note : '',
+  );
+  for (const path of [`/share/${token}`, `/orders/${view.orderId}`, '/orders', '/factory', `/factory/jobs/${view.orderId}`]) revalidatePath(path);
   return { ok: true };
 }

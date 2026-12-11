@@ -54,7 +54,8 @@ export function FactoryMoneySummary({ row, usdToCad }: { row: BalanceRow; usdToC
       <p className="text-xs text-muted">
         US dollars{usdToCad ? ` · outstanding is about ${inCurrency(Math.max(0, m.balance), 'cad', usdToCad)}` : ''}.{' '}
         {m.fullDue ? 'The job is finished, so the full amount is due.' : 'Half is due until you approve Completed, then the rest.'}{' '}
-        <Link href="/balance" className="font-semibold text-ppc-gold hover:underline">Factory balance →</Link>
+        Payments aren&apos;t per order: what you send pays your oldest order first.{' '}
+        <Link href="/finances" className="font-semibold text-ppc-gold hover:underline">Enter a payment on Finances →</Link>
       </p>
     </div>
   );

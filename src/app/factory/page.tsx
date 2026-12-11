@@ -143,7 +143,7 @@ function JobsTable({ cards, today }: { cards: FactoryJobCard[]; today: string })
 }
 
 export default async function FactoryDashboard() {
-  const { cards, today } = await loadFactoryBoard();
+  const { cards, today, potLeft, payments } = await loadFactoryBoard();
   const active = cards.filter((c) => !c.done);
   const done = cards.filter((c) => c.done);
   const reminders = allReminders(cards, today);
@@ -161,7 +161,8 @@ export default async function FactoryDashboard() {
   }
 
   // What Powerplay owes, across every job (shipped ones too — money can outlast the job).
-  const owed = balanceTotals(cards.map((c) => c.money));
+  const owed = balanceTotals(cards.map((c) => c.money), potLeft);
+  const sent = [...payments].sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt.localeCompare(a.createdAt));
 
   // How many jobs sit at each step — the strip across the top.
   const counts = [
@@ -193,6 +194,22 @@ export default async function FactoryDashboard() {
         </div>
       </div>
 
+      {cards.some((c) => c.trackingMissing) && (
+        <div className="rounded-xl border-2 border-ppc-gold bg-ppc-gold/10 p-3">
+          <p className="text-xs font-bold uppercase tracking-wide text-ppc-gold">Tracking number needed</p>
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {cards.filter((c) => c.trackingMissing).map((c) => (
+              <li key={c.id}>
+                <Link href={`/factory/jobs/${c.id}#tracking`} className="inline-flex items-center gap-2 rounded-lg border border-ppc-gold/60 bg-surface px-3 py-1.5 text-sm font-semibold hover:bg-ppc-gold/10">
+                  <span>{c.teamName}</span>
+                  <span className="text-ppc-gold">add it →</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {cards.length > 0 && (
         <div className="flex flex-wrap items-stretch gap-2 text-sm">
           <div className="rounded-xl border-2 border-ppc-gold bg-ppc-gold/10 px-4 py-2">
@@ -208,7 +225,7 @@ export default async function FactoryDashboard() {
             <span className="ml-3 text-xl font-bold tabular-nums">{usd(owed.paid)}</span>
           </div>
           <p className="self-center text-xs text-muted">
-            US dollars. Half of a job is due while it&apos;s being made; all of it once it&apos;s Completed.
+            US dollars. Half of a job is due while it&apos;s being made; all of it once it&apos;s Completed. Powerplay&apos;s payments are applied to the oldest job first.
             {owed.credit > 0 && ` Includes ${usd(owed.credit)} Powerplay paid ahead.`}
           </p>
         </div>
@@ -253,6 +270,24 @@ export default async function FactoryDashboard() {
                 </ul>
               )}
             </section>
+
+            {sent.length > 0 && (
+              <section className="rounded-xl border border-line bg-surface">
+                <h2 className="border-b border-line px-3 py-2 text-sm font-bold uppercase tracking-wide text-ppc-gold">Payments from Powerplay</h2>
+                <ul className="max-h-56 divide-y divide-line/50 overflow-y-auto">
+                  {sent.map((p) => (
+                    <li key={p.id} className="flex items-baseline justify-between gap-2 px-3 py-2 text-sm">
+                      <span>
+                        <span className="font-bold tabular-nums">{usd(p.cents)}</span>
+                        {p.note && <span className="text-muted"> · {p.note}</span>}
+                      </span>
+                      <span className="shrink-0 text-xs text-muted">{p.date ? formatShort(p.date) : ''}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="border-t border-line/50 px-3 py-2 text-xs text-muted">Applied to the oldest job first. Part of a payment may cover earlier jobs that aren&apos;t on this list.</p>
+              </section>
+            )}
 
             <section className="rounded-xl border border-line bg-surface">
               <h2 className="border-b border-line px-3 py-2 text-sm font-bold uppercase tracking-wide text-ppc-gold">

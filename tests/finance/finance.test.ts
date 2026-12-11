@@ -106,8 +106,8 @@ test('what the old-order form sends is checked, never guessed', () => {
 });
 
 test('a damaged or old ledger row never breaks the page', () => {
-  assert.deepEqual(healLedger(null), { orders: [] });
-  assert.deepEqual(healLedger({ orders: 'nope' }), { orders: [] });
+  assert.deepEqual(healLedger(null), { orders: [], payments: [] });
+  assert.deepEqual(healLedger({ orders: 'nope' }), { orders: [], payments: [] });
   const h = healLedger({ orders: [null, 7, { id: 'a', teamName: 'A', invoiceTotal: -5, factoryCost: 1.5, date: 'bad' }, { noId: true }] });
   assert.equal(h.orders.length, 1);
   assert.deepEqual([h.orders[0].invoiceTotal, h.orders[0].factoryCost, h.orders[0].date, h.orders[0].archivedAt, h.orders[0].customerPaid], [0, 0, '', null, 0]);

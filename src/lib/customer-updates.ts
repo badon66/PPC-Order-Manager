@@ -1,6 +1,6 @@
 import { repo } from '@/lib/data';
 import type { Actor } from '@/lib/data/repository';
-import { MONEY_STAGES, defaultPaymentKind, formatAmount, dueUpdates, nextMockupVersion, recipientOf, statusAfterApproval } from '@/lib/data/customer-updates-logic';
+import { MONEY_STAGES, defaultPaymentKind, formatAmount, dueUpdates, nextMockupVersion, pickRecipients, recipientOf, statusAfterApproval } from '@/lib/data/customer-updates-logic';
 import { everInStatus } from '@/lib/data/timeline';
 import { daysBetween, today } from '@/lib/dates';
 import { stagePagePaths } from '@/lib/data/stage-pages';
@@ -34,6 +34,8 @@ export interface SendUpdateOptions {
   mockupVersion?: MockupVersion;
   /** "In production" sent late: how many days ago it went in. Defaults from the factory date. */
   productionDaysAgo?: number;
+  /** Which of the order's linked addresses get this one (Keenan's ticks). Absent = all of them. */
+  to?: string[];
 }
 
 /**
@@ -95,7 +97,7 @@ const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
  *  bounce off a mail provider's total-message-size ceiling on their own. */
 const MAX_TOTAL_PHOTO_BYTES = 15 * 1024 * 1024;
 
-interface ChosenPhoto {
+export interface ChosenPhoto {
   cid: string;
   name: string;
   asset: OrderAsset;
@@ -121,7 +123,7 @@ function chooseFinishedPhotos(assets: OrderAsset[]): ChosenPhoto[] {
  * chosen photos that didn't make it in, for any reason, so the caller can
  * tell Keenan some were left out.
  */
-async function buildPhotoAttachments(
+export async function buildPhotoAttachments(
   orderId: string,
   chosen: ChosenPhoto[],
 ): Promise<{ attachments: MailAttachment[]; photos: Array<{ cid: string; name: string }>; skipped: number }> {
@@ -189,8 +191,10 @@ export async function sendCustomerUpdate(
   if (!bundle) return { sent: false, reason: 'Order not found.' };
   const { order, assets } = bundle;
 
-  const to = recipientOf(order);
-  if (!to) return { sent: false, reason: 'No customer email on this order.' };
+  if (!recipientOf(order)) return { sent: false, reason: 'No customer email on this order.' };
+  // The ticked addresses — only ever ones linked to this order.
+  const to = opts.to ? pickRecipients(order, opts.to).join(', ') : recipientOf(order);
+  if (!to) return { sent: false, reason: 'Tick at least one address to send to.' };
   if (!opts.force) {
     const due = dueUpdates(order, history).find((d) => d.stage === stage);
     if (!due) return { sent: false, reason: 'That email is not due for this order (already sent, or the order is at a different stage).' };

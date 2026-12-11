@@ -6,6 +6,7 @@ import { FACTORY_STEP_LABEL } from '@/lib/factory/steps';
 import { formatShort, formatTimestamp } from '@/lib/dates';
 import { CostCheckNote } from '@/components/factory/money-summary';
 import { SendMoneyForm, UndoPayment } from '@/components/factory/send-money';
+import { PaymentsList } from '@/components/factory/payments-list';
 import { CurrencySwitch } from '@/components/factory/currency-switch';
 
 export const dynamic = 'force-dynamic';
@@ -19,7 +20,7 @@ export const dynamic = 'force-dynamic';
  * exist only here and on the order page.
  */
 export default async function BalancePage() {
-  const [{ rows, totals, settings }, jar] = await Promise.all([loadFactoryBalance(), cookies()]);
+  const [{ rows, totals, settings, pool, today }, jar] = await Promise.all([loadFactoryBalance(), cookies()]);
   const rate = settings.usdToCad;
   // How he left it last time. The switch itself is instant — both currencies are in the page.
   const cur: 'usd' | 'cad' = jar.get('ppc_cur')?.value === 'cad' && rate ? 'cad' : 'usd';
@@ -113,7 +114,7 @@ export default async function BalancePage() {
         <div className="rounded-xl border border-line bg-surface p-4">
           <p className="text-xs font-bold uppercase tracking-wide text-muted">Total outstanding</p>
           <p className="mt-1 text-3xl font-bold tabular-nums">{show(totals.outstanding)}</p>
-          <p className="mt-1 text-xs text-muted">Everything not yet paid on every job{totals.credit > 0 && <>, after {show(totals.credit)} paid ahead</>}.</p>
+          <p className="mt-1 text-xs text-muted">Everything not yet paid on every job here{totals.credit > 0 && <>, after {show(totals.credit)} paid ahead</>}.</p>
         </div>
         <div className="rounded-xl border border-line bg-surface p-4">
           <p className="text-xs font-bold uppercase tracking-wide text-muted">Paid so far</p>
@@ -128,8 +129,11 @@ export default async function BalancePage() {
 
       <section className="rounded-xl border border-line bg-surface p-4">
         <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-ppc-gold">I sent money</h2>
-        <SendMoneyForm jobs={rows.filter((r) => !r.card.done || r.card.money.balance > 0).map((r) => ({ id: r.order.id, label: `${r.order.teamName || 'Untitled'}${r.card.money.balance > 0 ? ` — ${usd(r.card.money.balance)} outstanding` : ''}` }))} />
-        <p className="mt-2 text-xs text-muted">Always in US dollars. “The whole balance” pays what&apos;s due first, oldest job first. The factory gets a notice and their balance drops right away.</p>
+        <SendMoneyForm today={today} />
+        <p className="mt-2 text-xs text-muted">
+          Always in US dollars, and not tied to an order: each payment goes into one pot that pays your oldest order first, then the next. Old orders on the{' '}
+          <Link href="/finances" className="font-semibold text-ppc-gold hover:underline">Finances</Link> tab are paid from it too, oldest first.
+        </p>
       </section>
 
       {rows.length === 0 ? (
@@ -148,9 +152,12 @@ export default async function BalancePage() {
 
       <section className="rounded-xl border border-line bg-surface">
         <h2 className="border-b border-line px-3 py-2 text-sm font-bold uppercase tracking-wide text-ppc-gold">Payments you sent</h2>
-        {paymentList.length === 0 ? (
-          <p className="px-3 py-4 text-sm text-muted">None recorded yet.</p>
-        ) : (
+        <PaymentsList payments={pool.payments} />
+      </section>
+
+      {paymentList.length > 0 && (
+        <section className="rounded-xl border border-line bg-surface">
+          <h2 className="border-b border-line px-3 py-2 text-sm font-bold uppercase tracking-wide text-muted">Recorded against one job (the old way) — still counted</h2>
           <ul className="divide-y divide-line/50">
             {paymentList.map((p) => (
               <li key={p.id} className="flex flex-wrap items-baseline justify-between gap-2 px-3 py-2 text-sm">
@@ -161,13 +168,13 @@ export default async function BalancePage() {
                 </span>
                 <span className="flex items-center gap-3 text-xs text-muted">
                   {formatTimestamp(p.at)}
-                  <UndoPayment paymentId={p.id} />
+                  <UndoPayment paymentId={p.id} kind="job" />
                 </span>
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </section>
+      )}
     </div>
   );
 }

@@ -15,6 +15,7 @@ import { NewOrderButton } from '@/components/new-order-button';
 import type { Order, OrderStatus, RosterEntry } from '@/lib/types';
 import { FACTORY_ACTIONS, FACTORY_STEP_LABEL, factoryActivityOf, isFactoryJob } from '@/lib/factory/steps';
 import { balanceTotals, jobMoneyOf, usd } from '@/lib/factory/money';
+import { poolStateOf } from '@/lib/factory/pool';
 
 export const dynamic = 'force-dynamic';
 
@@ -45,6 +46,8 @@ type Search = {
   completed?: string;
   /** How the grid is ordered — see SORTS. Absent = by stage. */
   sort?: string;
+  /** `archived=1`: show the orders put aside from the quick menu, and only those. */
+  archived?: string;
   /**
    * Website enquiries to the top (Keenan, 2026-10-26): every order that came
    * in through the site, whatever its stage — drafts included, since a fresh
@@ -132,6 +135,7 @@ function quickEditOf(o: Order): QuickEditOrder {
     multiPanelSocks: o.multiPanelSocks,
     customerEmails: o.customerEmails,
     paymentsReceived: o.paymentsReceived,
+    archivedAt: o.archivedAt,
     contactEmail: o.contactEmail,
   };
 }
@@ -504,7 +508,11 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const range: Range = (RANGES.map((r) => r[0]) as string[]).includes(sp.range ?? '') ? (sp.range as Range) : 'month';
   const now = today();
 
-  const all = await repo.listOrders({ status: 'all', includeCompleted: true, search });
+  // Archived orders are hidden from the board (the quick menu's Archive); `?archived=1` shows them instead.
+  const everything = await repo.listOrders({ status: 'all', includeCompleted: true, search });
+  const showArchived = sp.archived === '1';
+  const archivedCount = everything.filter((o) => o.archivedAt).length;
+  const all = everything.filter((o) => Boolean(o.archivedAt) === showArchived);
   const countOf = (s: OrderStatus) => all.filter((o) => o.status === s).length;
   const draftsCount = all.filter((o) => statusBucket(o.status) === 'unfinalized').length;
   const isEnquiry = (o: Order) => o.source === 'website' || Boolean(o.enquiry);
@@ -596,28 +604,32 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
 
   // One read for every shown order's roster, alongside the note counts —
   // not an order bundle per card.
-  const [rostersById, noteCounts, factoryLog] = await Promise.all([
+  const [rostersById, noteCounts, factoryLog, rawLedger] = await Promise.all([
     repo.rostersForOrders(shown),
     repo.openPageNoteCounts(),
     // Everything the factory has done, any order: the alerts and approvals below.
     repo.historyByActions(null, FACTORY_ACTIONS),
+    // The pot of payments to the factory (and the old orders it also pays): for the balance strip.
+    repo.getFinanceLedger(),
   ]);
+  const pool = poolStateOf(everything.filter(isFactoryJob), factoryLog, rawLedger);
   const factoryByOrder = new Map<string, ReturnType<typeof factoryActivityOf>>();
   // What's owed to the factory across every job — same rule as the balance page (lib/factory/money.ts).
   const factoryMoney = [];
-  for (const o of all) {
+  // `everything`, not `all`: an archived order still owes the factory and can still be waiting on an approval.
+  for (const o of everything) {
     const mine = factoryLog.filter((h) => h.orderId === o.id);
     if (!mine.length) continue;
     const activity = factoryActivityOf(mine);
     factoryByOrder.set(o.id, activity);
     if (isFactoryJob(o)) {
       const step = activity.state.step;
-      factoryMoney.push(jobMoneyOf(mine, step === 'completed' || step === 'shipped' || STATUS_META[o.status].order > STATUS_META.in_production.order));
+      factoryMoney.push(jobMoneyOf(mine, step === 'completed' || step === 'shipped' || STATUS_META[o.status].order > STATUS_META.in_production.order, pool.shares.get(o.id) ?? 0));
     }
   }
-  const factoryOwed = balanceTotals(factoryMoney);
+  const factoryOwed = balanceTotals(factoryMoney, pool.left);
   // Completed / Shipped requests waiting on Keenan, whatever the board is showing.
-  const approvals = all.flatMap((o) => {
+  const approvals = everything.flatMap((o) => {
     const f = factoryByOrder.get(o.id);
     return f?.state.pending ? [{ order: o, pending: f.state.pending }] : [];
   });
@@ -823,12 +835,26 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
 
       {/* Hidden while searching: `all` is then only the matches, and a part-total would mislead. */}
       {!search && factoryMoney.length > 0 && (
-        <Link href="/balance" className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-line bg-surface px-3 py-2 text-sm hover:border-ppc-gold/60">
+        <Link href="/finances" className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-line bg-surface px-3 py-2 text-sm hover:border-ppc-gold/60">
           <span className="text-xs font-bold uppercase tracking-wide text-muted">🏭 Factory balance</span>
           <span>Due now <span className="font-bold tabular-nums text-ppc-gold">{usd(factoryOwed.dueNow)}</span></span>
           <span>Outstanding <span className="font-bold tabular-nums">{usd(factoryOwed.outstanding)}</span></span>
           <span className="text-xs text-muted">USD · open →</span>
         </Link>
+      )}
+
+      {(archivedCount > 0 || showArchived) && (
+        <p className="text-sm">
+          {showArchived ? (
+            <>
+              <span className="font-bold text-ppc-gold">Showing {all.length} archived order{all.length === 1 ? '' : 's'}.</span>{' '}
+              <span className="text-muted">Double-click one to bring it back.</span>{' '}
+              <Link href="/orders" className="font-semibold text-ppc-gold hover:underline">← Back to the board</Link>
+            </>
+          ) : (
+            <Link href="/orders?archived=1" className="text-xs font-semibold text-muted hover:text-ppc-gold">▸ {archivedCount} archived order{archivedCount === 1 ? '' : 's'} hidden</Link>
+          )}
+        </p>
       )}
 
       {showEnquiries && (

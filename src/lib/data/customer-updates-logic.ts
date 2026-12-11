@@ -72,8 +72,58 @@ const pos = (s: OrderStatus) => STATUS_META[s].order;
 const GATE = 'waiting_for_production_deposit' as const;
 
 /** The contact email, trimmed. Website orders always have one; hand-made orders may not. */
-export function recipientOf(order: Pick<Order, 'contactEmail'>): string {
-  return (order.contactEmail ?? '').trim();
+const EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]{2,}$/;
+export const isEmail = (v: unknown): v is string => typeof v === 'string' && v.length <= 160 && EMAIL.test(v.trim());
+export const MAX_EXTRA_EMAILS = 8;
+
+/**
+ * Everyone an order's emails can go to: the contact's address first, then the
+ * extra ones Keenan linked (a second manager, a treasurer). No duplicates,
+ * nothing that isn't an address.
+ */
+export function recipientsOf(order: Pick<Order, 'contactEmail'> & { extraEmails?: string[] }): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of [order.contactEmail ?? '', ...(order.extraEmails ?? [])]) {
+    const e = String(raw ?? '').trim();
+    if (!isEmail(e) || seen.has(e.toLowerCase())) continue;
+    seen.add(e.toLowerCase());
+    out.push(e);
+  }
+  return out;
+}
+
+/** The addresses as one To line. An automatic email (the sign-off receipt, the finished photos) goes to all of them. */
+export function recipientOf(order: Pick<Order, 'contactEmail'> & { extraEmails?: string[] }): string {
+  const all = recipientsOf(order);
+  // An order whose only address doesn't look like one keeps the old behaviour: it's tried as typed.
+  return all.length ? all.join(', ') : (order.contactEmail ?? '').trim();
+}
+
+/** What the form sent as the extra addresses, cleaned: real addresses only, no repeats, not the main one, capped. */
+export function cleanExtraEmails(raw: unknown, contactEmail = ''): string[] {
+  const main = contactEmail.trim().toLowerCase();
+  const seen = new Set<string>(main ? [main] : []);
+  const out: string[] = [];
+  for (const v of Array.isArray(raw) ? raw : []) {
+    const e = typeof v === 'string' ? v.trim() : '';
+    if (!isEmail(e) || seen.has(e.toLowerCase()) || out.length >= MAX_EXTRA_EMAILS) continue;
+    seen.add(e.toLowerCase());
+    out.push(e);
+  }
+  return out;
+}
+
+/**
+ * Who THIS send goes to: the ticked addresses, and only ones linked to the
+ * order — the browser can never add an address of its own. Nothing ticked
+ * (`picked` absent) means everyone.
+ */
+export function pickRecipients(order: Pick<Order, 'contactEmail'> & { extraEmails?: string[] }, picked?: string[]): string[] {
+  const all = recipientsOf(order);
+  if (!picked) return all;
+  const want = new Set(picked.map((p) => String(p ?? '').trim().toLowerCase()));
+  return all.filter((a) => want.has(a.toLowerCase()));
 }
 
 /** Which payment a "payment received" email should default to, given where the order sits. Keenan can pick any of the three. */

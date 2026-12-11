@@ -58,7 +58,8 @@ function QueueRow({ order, now }: { order: Order; now: string }) {
 
 export default async function QueuePage() {
   const now = today();
-  const all = await repo.listOrders({ status: 'all', includeCompleted: false });
+  // Archived from the board's quick menu = hidden here too.
+  const all = (await repo.listOrders({ status: 'all', includeCompleted: false })).filter((o) => !o.archivedAt);
   // Shipped is open but finished: its date is history, not a deadline.
   const active = all.filter((o) => ACTIVE.has(o.status) && awaitingFinish(o.status));
 

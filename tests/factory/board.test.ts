@@ -106,7 +106,7 @@ test('reminders say what a job needs, and stop once it is done', () => {
   const done = jobCardOf({ ...o, status: 'shipped' }, [], [req, e('factory_step_approved', { field: req.id, toValue: 'completed' }), shipReq, e('factory_step_approved', { field: shipReq.id, toValue: 'shipped' }), e('factory_seen')]);
   // An order Powerplay already moved past production, never touched by the factory: no "mark it Received".
   const old = jobCardOf({ ...o, status: 'waiting_for_payment' }, [], []);
-  assert.deepEqual(remindersFor(old, '2027-01-01').map((r) => r.text), ['Finished — mark it Shipped with the tracking number when it leaves']);
+  assert.deepEqual(remindersFor(old, '2027-01-01').map((r) => r.text), ['Finished — upload the finished photos and press Submit photos']);
   assert.deepEqual(remindersFor(jobCardOf({ ...o, status: 'completed' }, [], []), '2027-01-01'), []);
   assert.equal(done.done, true);
   assert.deepEqual(remindersFor(done, '2027-01-01'), []);

@@ -5,6 +5,7 @@ import { STATUS_META } from '@/lib/constants';
 import { changesFor, type FactoryChange } from './changes';
 import { FACTORY_STEP_LABEL, factoryStateOf, type FactoryState } from './steps';
 import { jobMoneyOf, type JobMoney } from './money';
+import { canShip, finalPhotosOf, type PhotoAnswer } from '@/lib/final-photos';
 
 /**
  * One job as the factory's dashboard shows it.
@@ -44,13 +45,23 @@ export interface FactoryJobCard {
   done: boolean;
   /** The factory's own cost for the job and what Powerplay has paid toward it. USD cents. */
   money: JobMoney;
+  /** The finished photos and the customer's answer (lib/final-photos.ts). */
+  finish: {
+    submitted: boolean;
+    answer: PhotoAnswer;
+    /** The customer approved, or Powerplay released it: Shipped is allowed. */
+    canShip: boolean;
+  };
+  /** Marked Shipped with "I'll add the tracking number later", and it hasn't been added. */
+  trackingMissing: boolean;
 }
 
-export function jobCardOf(o: Order, roster: RosterEntry[], history: ChangeLogEntry[]): FactoryJobCard {
+export function jobCardOf(o: Order, roster: RosterEntry[], history: ChangeLogEntry[], potShare = 0): FactoryJobCard {
   const mine = history.filter((h) => h.orderId === o.id);
   const state = factoryStateOf(mine);
   const totals = computeTotals(o, roster);
   const changes = changesFor(o, mine, state);
+  const final = finalPhotosOf(mine);
   const at = STATUS_META[o.status].order;
   const powerplay = at >= STATUS_META.shipped.order ? 'shipped' : at > STATUS_META.in_production.order ? 'finished' : 'making';
   return {
@@ -70,7 +81,12 @@ export function jobCardOf(o: Order, roster: RosterEntry[], history: ChangeLogEnt
     done: powerplay === 'shipped',
     // The whole amount is due once the job is finished: Completed or Shipped WITH Keenan's
     // approval (a waiting request doesn't count), or Powerplay already past production.
-    money: jobMoneyOf(mine, state.step === 'completed' || state.step === 'shipped' || powerplay !== 'making'),
+    finish: { submitted: Boolean(final.submission), answer: final.answer, canShip: canShip(final) },
+    // Only when they said it was coming: an order shipped long ago with no number on file isn't chased.
+    trackingMissing:
+      final.trackingLater &&
+      ((state.pending?.step === 'shipped' && !state.pending.tracking) || (state.step === 'shipped' && !(o.trackingCode ?? '').trim())),
+    money: jobMoneyOf(mine, state.step === 'completed' || state.step === 'shipped' || powerplay !== 'making', potShare),
   };
 }
 
@@ -91,9 +107,11 @@ export interface FactoryReminder {
  *   info  nothing to do; waiting on Powerplay
  */
 export function remindersFor(card: FactoryJobCard, today: string): FactoryReminder[] {
-  if (card.done) return [];
+  // The one thing still asked of a job that's off the list: the tracking number they said was coming.
+  if (card.done) return card.trackingMissing ? [{ orderId: card.id, teamName: card.teamName, text: 'Shipped — add the tracking number', tone: 'act' }] : [];
   const out: FactoryReminder[] = [];
   const add = (text: string, tone: ReminderTone) => out.push({ orderId: card.id, teamName: card.teamName, text, tone });
+  if (card.trackingMissing) add('Shipped — add the tracking number', 'act');
   const { state } = card;
   const finished = state.step === 'completed' || state.step === 'shipped' || state.pending !== null || card.powerplay !== 'making';
 
@@ -114,8 +132,20 @@ export function remindersFor(card: FactoryJobCard, today: string): FactoryRemind
       add(`Your finish date is after the day Powerplay needs it (${formatShort(card.neededBy)})`, 'late');
     }
   }
-  if ((state.step === 'completed' || (card.powerplay === 'finished' && state.step !== 'shipped')) && !state.pending) {
-    add('Finished — mark it Shipped with the tracking number when it leaves', 'act');
+  // One line for where the job is, so every step says what comes next.
+  const { finish } = card;
+  if (!state.pending && state.step !== 'shipped') {
+    if (state.step === 'received') add('Received — move it to Prepping when you start on it', 'info');
+    if (state.step === 'prepping') add('Prepping — move it to In production when it starts', 'info');
+    if (state.step === 'in_production') add('In production — move it to Almost finished when it is close', 'info');
+    if (state.step === 'almost_finished' && !finish.submitted) add('Almost finished — when it is done, upload the finished photos and press Submit photos', 'act');
+    if (finish.submitted && finish.answer === null && !finish.canShip) add('Photos sent — waiting for the customer to approve them', 'info');
+    if (finish.answer === 'flagged' && !finish.canShip) add('The customer flagged a problem with the photos — wait for Powerplay', 'late');
+    if (finish.canShip) add('Approved to ship — mark it Shipped with the tracking number', 'act');
+    // An order Powerplay already moved past production with no photos sent: they are still wanted before it ships.
+    if (!finish.submitted && !finish.canShip && (state.step === 'completed' || card.powerplay === 'finished')) {
+      add('Finished — upload the finished photos and press Submit photos', 'act');
+    }
   }
   return out;
 }

@@ -6,6 +6,7 @@ import { jobCardOf, type FactoryJobCard } from './board';
 import { FEED_ACTIONS } from './changes';
 import { balanceTotals, costCheck, expectedCostOf, profitOf, type BalanceTotals, type CostCheck } from './money';
 import { FACTORY_ACTIONS, isFactoryJob } from './steps';
+import { poolStateOf, type PoolState } from './pool';
 
 /**
  * KEENAN'S side of the factory balance. SERVER ONLY, ADMIN PAGES ONLY.
@@ -33,16 +34,17 @@ export function balanceRowOf(order: Order, card: FactoryJobCard, settings: AppSe
   };
 }
 
-export async function loadFactoryBalance(): Promise<{ rows: BalanceRow[]; totals: BalanceTotals; settings: AppSettings; today: string }> {
-  const [all, settings] = await Promise.all([repo.listOrders({ status: 'all', includeCompleted: true }), repo.getSettings()]);
+export async function loadFactoryBalance(): Promise<{ rows: BalanceRow[]; totals: BalanceTotals; settings: AppSettings; today: string; pool: PoolState }> {
+  const [all, settings, rawLedger] = await Promise.all([repo.listOrders({ status: 'all', includeCompleted: true }), repo.getSettings(), repo.getFinanceLedger()]);
   const orders = all.filter(isFactoryJob);
   const [rosters, history] = await Promise.all([
     repo.rostersForOrders(orders),
     repo.historyByActions(orders.map((o) => o.id), [...FACTORY_ACTIONS, ...FEED_ACTIONS]),
   ]);
+  const pool = poolStateOf(orders, history, rawLedger);
   const rows = orders
-    .map((o) => balanceRowOf(o, jobCardOf(o, rosters[o.id] ?? [], history), settings))
+    .map((o) => balanceRowOf(o, jobCardOf(o, rosters[o.id] ?? [], history, pool.shares.get(o.id) ?? 0), settings))
     // Oldest job first: the order payments are applied in.
     .sort((a, b) => (a.card.sentAt ?? '9999').localeCompare(b.card.sentAt ?? '9999') || a.order.id.localeCompare(b.order.id));
-  return { rows, totals: balanceTotals(rows.map((r) => r.card.money)), settings, today: today() };
+  return { rows, totals: balanceTotals(rows.map((r) => r.card.money), pool.left), settings, today: today(), pool };
 }

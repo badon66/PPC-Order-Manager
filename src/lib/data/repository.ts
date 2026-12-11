@@ -2,6 +2,7 @@ import type {
   AppSettings, AppUser, CallList, CallLog, CallSession, ChangeLogEntry, ClientLinkSections, ClientRosterSubmission,
   Contact, CustomerEmailRecord, KeeperJersey, Order, OrderAsset, RosterEntry, RosterVersion, RouteVariant, SheetComment, CustomBrandingItem, SubmittedContact,
 } from '@/lib/types';
+import type { FinalPhotosPublic } from '@/lib/final-photos';
 import type { RosterVersionSummary } from '@/lib/roster-versions';
 import type { ArchiveReason, NoteAnchor, NoteFrom, PageNote } from '@/lib/page-notes';
 import type { TimelineStep } from './timeline';
@@ -175,6 +176,8 @@ export interface BuildSheet {
  * the customer is signing off on them.
  */
 export interface PublicOrderView extends BuildSheet {
+  /** The finished photos waiting on (or carrying) the customer's OK. null until they've been submitted. */
+  finalPhotos: FinalPhotosPublic | null;
   /**
    * The row id.
    *

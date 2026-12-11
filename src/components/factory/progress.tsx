@@ -16,11 +16,21 @@ import { FACTORY_TEXT as T } from '@/lib/factory/text';
  * After any change the page is re-read from the server, so what's shown is
  * always what was saved, never a guess.
  */
-export function FactoryProgress({ orderId, state, neededBy }: { orderId: string; state: FactoryState; neededBy: string | null }) {
+export function FactoryProgress({
+  orderId, state, neededBy, shipBlocked, photosSubmitted,
+}: {
+  orderId: string;
+  state: FactoryState;
+  neededBy: string | null;
+  /** Why the job can't be marked Shipped yet ('' when it can): the customer approves the photos first. */
+  shipBlocked: string;
+  photosSubmitted: boolean;
+}) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [choice, setChoice] = useState<FactoryStep | null>(null);
   const [tracking, setTracking] = useState('');
+  const [later, setLater] = useState(false);
   const [date, setDate] = useState(state.finishDate);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
@@ -33,13 +43,14 @@ export function FactoryProgress({ orderId, state, neededBy }: { orderId: string;
     setError(null);
     setSaved(null);
     start(async () => {
-      const r = await setFactoryStep(orderId, step, tracking);
+      const r = await setFactoryStep(orderId, step, tracking, later);
       if (!r.ok) {
         setError(r.error);
         return;
       }
       setChoice(null);
       setTracking('');
+      setLater(false);
       setSaved(isGated(step) ? `Sent to Powerplay to approve ${FACTORY_STEP_LABEL[step]}.` : `Moved to ${FACTORY_STEP_LABEL[step]}. Powerplay has been told.`);
       router.refresh();
     });
@@ -76,9 +87,21 @@ export function FactoryProgress({ orderId, state, neededBy }: { orderId: string;
                 disabled={pending || now || waiting}
                 aria-current={now ? 'step' : undefined}
                 onClick={() => {
-                  setChoice(s);
                   setError(null);
                   setSaved(null);
+                  // Completed isn't a tap: it's reached by submitting the finished photos, just below.
+                  if (s === 'completed') {
+                    setChoice(null);
+                    setSaved(photosSubmitted ? 'The photos are already with the customer.' : 'To finish the job, add the finished photos below and press Submit photos.');
+                    document.getElementById('finished-photos')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    return;
+                  }
+                  if (s === 'shipped' && shipBlocked) {
+                    setChoice(null);
+                    setError(shipBlocked);
+                    return;
+                  }
+                  setChoice(s);
                 }}
                 className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-sm font-semibold transition-colors disabled:cursor-default ${
                   now
@@ -121,21 +144,28 @@ export function FactoryProgress({ orderId, state, neededBy }: { orderId: string;
               : 'Powerplay is told right away.'}
           </p>
           {choice === 'shipped' && (
-            <label className="mt-2 block text-xs font-medium text-muted">
-              {T.tracking}
-              <input
-                value={tracking}
-                onChange={(e) => setTracking(e.target.value)}
-                maxLength={60}
-                placeholder="e.g. 1Z999AA10123456784"
-                className="mt-1"
-              />
-            </label>
+            <>
+              <label className="mt-2 block text-xs font-medium text-muted">
+                {T.tracking}
+                <input
+                  value={tracking}
+                  onChange={(e) => { setTracking(e.target.value); if (e.target.value.trim()) setLater(false); }}
+                  maxLength={60}
+                  placeholder="e.g. 1Z999AA10123456784"
+                  className="mt-1"
+                />
+              </label>
+              <label className="mt-2 flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={later} disabled={Boolean(tracking.trim())} onChange={(e) => setLater(e.target.checked)} />
+                I don&apos;t have it yet — I&apos;ll add it later
+              </label>
+              {later && <p className="mt-1 text-xs text-amber-200">A reminder stays on your dashboard until the number is added.</p>}
+            </>
           )}
           <div className="mt-2 flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={pending}
+              disabled={pending || (choice === 'shipped' && !tracking.trim() && !later)}
               onClick={confirmStep}
               className="rounded-lg bg-ppc-gold px-3.5 py-1.5 text-sm font-bold text-black hover:bg-ppc-gold-dim disabled:opacity-50"
             >

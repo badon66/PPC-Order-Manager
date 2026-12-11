@@ -3,6 +3,7 @@ import { jobCardOf } from '@/lib/factory/board';
 import { FEED_ACTIONS } from '@/lib/factory/changes';
 import { FACTORY_ACTIONS, isFactoryJob } from '@/lib/factory/steps';
 import { healLedger, rowOfLedger, rowOfOrder, type FinanceLedger, type FinanceRow } from '@/lib/finance';
+import { oldKey, poolStateOf, type PoolState } from '@/lib/factory/pool';
 import type { AppSettings } from '@/lib/types';
 
 /**
@@ -15,7 +16,7 @@ import type { AppSettings } from '@/lib/types';
  * old orders typed in by hand. Archived old orders are left out of the rows
  * and handed back separately.
  */
-export async function loadFinances(): Promise<{ rows: FinanceRow[]; ledger: FinanceLedger; settings: AppSettings }> {
+export async function loadFinances(): Promise<{ rows: FinanceRow[]; ledger: FinanceLedger; settings: AppSettings; pool: PoolState }> {
   const [all, settings, rawLedger] = await Promise.all([
     repo.listOrders({ status: 'all', includeCompleted: true }),
     repo.getSettings(),
@@ -27,9 +28,11 @@ export async function loadFinances(): Promise<{ rows: FinanceRow[]; ledger: Fina
     repo.historyByActions(orders.map((o) => o.id), [...FACTORY_ACTIONS, ...FEED_ACTIONS]),
   ]);
   const ledger = healLedger(rawLedger);
+  // Every payment to the factory is one pot, laid against all of these oldest first.
+  const pool = poolStateOf(orders, history, rawLedger);
   const rows = [
-    ...orders.map((o) => rowOfOrder(o, jobCardOf(o, rosters[o.id] ?? [], history).money, settings.usdToCad)),
-    ...ledger.orders.filter((l) => !l.archivedAt).map((l) => rowOfLedger(l, settings.usdToCad)),
+    ...orders.map((o) => rowOfOrder(o, jobCardOf(o, rosters[o.id] ?? [], history, pool.shares.get(o.id) ?? 0).money, settings.usdToCad)),
+    ...ledger.orders.filter((l) => !l.archivedAt).map((l) => rowOfLedger(l, settings.usdToCad, pool.shares.get(oldKey(l.id)) ?? 0)),
   ];
-  return { rows, ledger, settings };
+  return { rows, ledger, settings, pool };
 }
