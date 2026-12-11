@@ -628,9 +628,8 @@ sections (`flex-col lg:flex-row`), never beside them. Check new pages at 390px.
   move, in whole CENTS: `factory_cost` and `factory_shipping` (the factory's,
   `setFactoryCost`; one total per job plus an "extra shipping" box — shipping
   is otherwise included; a change logs before → after and emails Keenan),
-  `factory_payment` (Keenan's "I sent money", `recordFactoryPayment`; `field`
-  = a payment id made in the browser, so a double press records once) and
-  `factory_payment_void` (Undo). Due rule (`jobMoneyOf`): HALF the total
+  `factory_payment` / `factory_payment_void` (per-job payments from before
+  the one pot — see Finances; still counted, no longer written). Due rule (`jobMoneyOf`): HALF the total
   (rounded up) while the job is being made, ALL of it once Completed or
   Shipped is APPROVED (a waiting request doesn't count) or Powerplay has the
   order past production; less what's paid. A payment to "the whole balance"
@@ -675,8 +674,22 @@ sections (`flex-col lg:flex-row`), never beside them. Check new pages at 390px.
 - **Edit on a line** saves only the boxes that changed (`saveFinanceOrder`):
   invoice and customer-paid through `updateOrder`; the factory's cost as a
   `factory_cost` / `factory_shipping` history entry marked `POWERPLAY_COST`
-  — either Keenan or the factory can set it, the latest wins, and the factory
-  is told ("Powerplay set your cost…").
+  — either Keenan or the factory can set it, the latest wins. A cost typed
+  here is QUIET: the number changes on the factory's side, nothing announces it.
+- **Check price** (Keenan, 2026-12-11): the button under each cost opens the
+  standard price line by line (`standardPriceOf` = `expectedCostOf` × the
+  rates in Settings) beside the cost. Two ways to put his number in
+  (`setCostFromCheck`): DISPUTE (`POWERPLAY_DISPUTE`; only when the factory
+  has entered a cost) — the factory gets a notice on the job's cost box with
+  both numbers, a To do reminder and a "What's new" line, until it enters
+  its cost again; or QUIET (`POWERPLAY_COST`) — told nothing. What the
+  factory entered is never lost: `JobMoney.factorySaid` / `costFrom` /
+  `disputed` come from the history, and the line shows "factory said $X".
+  A price with an item that has no rate is "part only": never flagged as
+  over, never prefilled. "Fill in the standard price on N orders with no
+  cost" (`fillStandardCosts`) is the first pass over the books — only orders
+  with no cost at all and every item priced, quiet. The breakdown itself
+  never reaches the factory (factory files must not import the check).
 - **Old orders** (`LedgerOrder`) live in `app_settings` row `finance-ledger`
   (`getFinanceLedger` / `saveFinanceLedger`, healed by `healLedger`) — NOT in
   the orders table, so they are never on the board, the queue or the factory's

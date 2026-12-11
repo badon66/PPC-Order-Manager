@@ -2,12 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { cleanLedgerInput, financeCsv, healLedger, inYear, orderDay, rowOfLedger, rowOfOrder, sortRows, totalsOf, yearsOf, type LedgerOrder } from '@/lib/finance';
+import { standardPriceOf, cleanLedgerInput, financeCsv, healLedger, inYear, orderDay, rowOfLedger, rowOfOrder, sortRows, totalsOf, yearsOf, type LedgerOrder } from '@/lib/finance';
 import { jobMoneyOf } from '@/lib/factory/money';
-import { describeChange, POWERPLAY_COST } from '@/lib/factory/changes';
+import { describeChange, POWERPLAY_COST, POWERPLAY_DISPUTE } from '@/lib/factory/changes';
+import { jobCardOf, remindersFor } from '@/lib/factory/board';
 import { factoryViewOf, logEntry, publicViewOf } from '@/lib/data/logic';
 import { blankOrder } from '@/lib/order-utils';
-import type { ChangeLogEntry, Order } from '@/lib/types';
+import { DEFAULT_APP_SETTINGS, type ChangeLogEntry, type Order } from '@/lib/types';
 
 let clock = Date.parse('2026-11-20T10:00:00.000Z');
 const e = (action: ChangeLogEntry['action'], extra: Partial<ChangeLogEntry> = {}): ChangeLogEntry => {
@@ -113,13 +114,59 @@ test('a damaged or old ledger row never breaks the page', () => {
   assert.deepEqual([h.orders[0].invoiceTotal, h.orders[0].factoryCost, h.orders[0].date, h.orders[0].archivedAt, h.orders[0].customerPaid], [0, 0, '', null, 0]);
 });
 
-test('the factory is told when Powerplay types its cost — and never told its own entry back', () => {
-  assert.equal(describeChange(e('factory_cost', { field: POWERPLAY_COST, fromValue: '', toValue: '120000', actorName: 'Keenan' })), 'Powerplay set your cost for this job: $1,200 USD');
-  assert.equal(describeChange(e('factory_cost', { field: POWERPLAY_COST, fromValue: '100000', toValue: '120000' })), 'Powerplay set your cost for this job: $1,200 USD (was $1,000)');
+test('a quiet price says nothing to the factory; a dispute shows both numbers; its own entry is never told back', () => {
+  assert.equal(describeChange(e('factory_cost', { field: POWERPLAY_COST, fromValue: '', toValue: '120000', actorName: 'Keenan' })), null);
   assert.equal(describeChange(e('factory_cost', { field: 'factoryCost', toValue: '120000' })), null);
-  // Either way it is the cost, whoever typed last.
-  const m = jobMoneyOf([e('factory_cost', { field: 'factoryCost', toValue: '100000' }), e('factory_cost', { field: POWERPLAY_COST, toValue: '120000' })], false);
-  assert.equal(m.cost, 120000);
+  const told = describeChange(e('factory_cost', { field: POWERPLAY_DISPUTE, fromValue: '100000', toValue: '120000' })) ?? '';
+  assert.match(told, /disputed/i);
+  assert.match(told, /\$1,000/);
+  assert.match(told, /\$1,200/);
+});
+
+test('whoever typed last sets the cost, and what the factory said is kept', () => {
+  const f1 = e('factory_cost', { field: 'factoryCost', toValue: '100000' });
+  const quiet = e('factory_cost', { field: POWERPLAY_COST, fromValue: '100000', toValue: '120000' });
+  const dispute = e('factory_cost', { field: POWERPLAY_DISPUTE, fromValue: '100000', toValue: '90000' });
+  const f2 = e('factory_cost', { field: 'factoryCost', fromValue: '90000', toValue: '95000' });
+
+  const none = jobMoneyOf([], false);
+  assert.deepEqual([none.cost, none.costFrom, none.factorySaid, none.disputed], [null, null, null, false]);
+  const a = jobMoneyOf([f1], false);
+  assert.deepEqual([a.cost, a.costFrom, a.factorySaid, a.disputed], [100000, 'factory', 100000, false]);
+  const b = jobMoneyOf([f1, quiet], false);
+  assert.deepEqual([b.cost, b.costFrom, b.factorySaid, b.disputed], [120000, 'powerplay', 100000, false]);
+  const c = jobMoneyOf([f1, quiet, dispute], false);
+  assert.deepEqual([c.cost, c.costFrom, c.factorySaid, c.disputed], [90000, 'powerplay', 100000, true]);
+  // The factory answers: its number stands again and the dispute is over.
+  const d = jobMoneyOf([f1, quiet, dispute, f2], false);
+  assert.deepEqual([d.cost, d.costFrom, d.factorySaid, d.disputed], [95000, 'factory', 95000, false]);
+  // Powerplay alone (the first pass over the books): no factory number on record.
+  const only = jobMoneyOf([e('factory_cost', { field: POWERPLAY_COST, toValue: '80000' })], false);
+  assert.deepEqual([only.cost, only.costFrom, only.factorySaid, only.disputed], [80000, 'powerplay', null, false]);
+});
+
+test('the standard price compares with the cost, and says when it is not the whole price', () => {
+  const rates = { ...DEFAULT_APP_SETTINGS.factoryRates };
+  const o = order({});
+  const s = standardPriceOf(o, rates, null);
+  assert.equal(s.diff, null);
+  assert.equal(s.cents, s.lines.reduce((n, l) => n + (l.each === null ? 0 : l.qty * l.each), 0));
+  assert.equal(s.complete, s.unpriced.length === 0 && s.cents > 0);
+  assert.equal(standardPriceOf(o, rates, s.cents + 5000).diff, 5000);
+  assert.equal(standardPriceOf(o, rates, s.cents - 5000).diff, -5000);
+});
+
+test('a disputed cost is a reminder on the factory card, and the check itself never reaches the factory', () => {
+  const o = order({ status: 'in_production', sentToFactoryAt: '2026-12-01T00:00:00Z' });
+  const hist = [
+    e('factory_cost', { orderId: o.id, field: 'factoryCost', toValue: '100000' }),
+    e('factory_cost', { orderId: o.id, field: POWERPLAY_DISPUTE, fromValue: '100000', toValue: '90000' }),
+  ];
+  const card = jobCardOf(o, [], hist);
+  assert.ok(remindersFor(card, '2026-12-05').some((r) => /disputed/i.test(r.text)));
+  assert.equal(remindersFor(jobCardOf(o, [], hist.slice(0, 1)), '2026-12-05').some((r) => /disputed/i.test(r.text)), false);
+  const json = JSON.stringify(card);
+  assert.equal(/standard|expected|unpriced/i.test(json), false);
 });
 
 test('what the customer has paid is money: on neither sheet, and nothing public imports the finance code', () => {

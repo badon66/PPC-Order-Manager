@@ -22,6 +22,20 @@ import { setBuilds } from '@/lib/order-utils';
  * ALL AMOUNTS ARE WHOLE CENTS (integers). Dollars only when shown.
  */
 
+/**
+ * Who typed a cost. The factory's own entries carry neither mark. Powerplay's
+ * carry one of these in `field`:
+ *   POWERPLAY_COST     set quietly — the number changes, the factory is not told
+ *   POWERPLAY_DISPUTE  Keenan disputed the factory's number and set his own —
+ *                      the factory is told, shown both numbers, and can answer
+ *                      by entering its cost again
+ * Every entry stays in the history either way, so what the factory said is
+ * never lost.
+ */
+export const POWERPLAY_COST = 'powerplay';
+export const POWERPLAY_DISPUTE = 'powerplay:dispute';
+export const isPowerplayCost = (field: string | null | undefined) => field === POWERPLAY_COST || field === POWERPLAY_DISPUTE;
+
 export const MONEY_ACTIONS = ['factory_cost', 'factory_shipping', 'factory_payment', 'factory_payment_void'] as const;
 
 /** The largest amount one box accepts: $1,000,000. A typo guard, not a business rule. */
@@ -78,6 +92,13 @@ export interface JobMoney {
   fullDue: boolean;
   costBy: string;
   costAt: string | null;
+  /** Who the cost in force came from. null = no cost yet. */
+  costFrom: 'factory' | 'powerplay' | null;
+  /** The last cost the FACTORY itself entered — kept when Powerplay sets its own over it. null = it never entered one. */
+  factorySaid: number | null;
+  factorySaidAt: string | null;
+  /** The cost in force is Powerplay's, set as a dispute of the factory's number, and the factory hasn't answered. */
+  disputed: boolean;
   payments: JobPayment[];
 }
 
@@ -96,6 +117,10 @@ export function jobMoneyOf(history: ChangeLogEntry[], finished: boolean, potShar
   let shipping = 0;
   let costBy = '';
   let costAt: string | null = null;
+  let costFrom: JobMoney['costFrom'] = null;
+  let factorySaid: number | null = null;
+  let factorySaidAt: string | null = null;
+  let disputed = false;
   const voided = new Set<string>();
   const payments: JobPayment[] = [];
   for (const h of [...history].sort(byTime)) {
@@ -103,6 +128,13 @@ export function jobMoneyOf(history: ChangeLogEntry[], finished: boolean, potShar
       cost = h.toValue === '' || h.toValue == null ? null : centsOf(h.toValue);
       costBy = h.actorName;
       costAt = h.at;
+      costFrom = cost === null ? null : isPowerplayCost(h.field) ? 'powerplay' : 'factory';
+      // The latest entry decides: a dispute stands until the factory enters its cost again (or Powerplay sets it quietly).
+      disputed = h.field === POWERPLAY_DISPUTE && cost !== null;
+      if (costFrom === 'factory') {
+        factorySaid = cost;
+        factorySaidAt = h.at;
+      }
     } else if (h.action === 'factory_shipping') shipping = centsOf(h.toValue);
     else if (h.action === 'factory_payment' && h.field) {
       payments.push({ paymentId: h.field, cents: centsOf(h.toValue), at: h.at, by: h.actorName, note: h.fromValue ?? '' });
@@ -120,7 +152,7 @@ export function jobMoneyOf(history: ChangeLogEntry[], finished: boolean, potShar
     balance: total - paid,
     dueNow: Math.max(0, target - paid),
     fullDue: finished,
-    costBy, costAt,
+    costBy, costAt, costFrom, factorySaid, factorySaidAt, disputed,
     payments: live.reverse(),
   };
 }

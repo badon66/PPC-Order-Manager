@@ -1,7 +1,7 @@
 import type { ChangeLogEntry, Order, OrderStatus } from '@/lib/types';
 import { STATUS_META } from '@/lib/constants';
 import { formatLong } from '@/lib/dates';
-import { MONEY_ACTIONS, usd } from './money';
+import { MONEY_ACTIONS, isPowerplayCost, usd } from './money';
 import { FINAL_PHOTO_ACTIONS } from '@/lib/final-photos';
 
 /**
@@ -193,6 +193,8 @@ export function factoryActivityOf(history: ChangeLogEntry[]): { items: FactoryAc
       const tracking = (h.fromValue ?? '').trim();
       text = `Marked ${FACTORY_STEP_LABEL[h.toValue]}${tracking ? ` · tracking ${tracking}` : ''}`;
     } else if (h.action === 'factory_finish_date') text = h.toValue ? `Expects to finish ${formatLong(h.toValue)}` : 'Cleared their finish date';
+    // Keenan's own cost entries (set on the Finances tab) aren't factory activity for him to read.
+    else if ((h.action === 'factory_cost' || h.action === 'factory_shipping') && isPowerplayCost(h.field)) text = null;
     else if (h.action === 'factory_cost') {
       const from = h.fromValue ? Number(h.fromValue) : null;
       const to = h.toValue ? Number(h.toValue) : null;

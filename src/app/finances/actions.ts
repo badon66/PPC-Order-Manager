@@ -5,8 +5,7 @@ import { repo } from '@/lib/data';
 import { logEntry } from '@/lib/data/logic';
 import { currentActor, requireRole } from '@/lib/auth';
 import { newId } from '@/lib/order-utils';
-import { POWERPLAY_COST } from '@/lib/factory/changes';
-import { jobMoneyOf, MONEY_ACTIONS, parseMoney, usd } from '@/lib/factory/money';
+import { expectedCostOf, jobMoneyOf, MONEY_ACTIONS, parseMoney, POWERPLAY_COST, POWERPLAY_DISPUTE, usd } from '@/lib/factory/money';
 import { isFactoryJob } from '@/lib/factory/steps';
 import { cleanLedgerInput, healLedger, type LedgerInput } from '@/lib/finance';
 import { isCalendarDate, today } from '@/lib/dates';
@@ -182,4 +181,75 @@ export async function setPoolPaymentVoided(paymentId: string, voided: boolean): 
   revalidatePath('/orders');
   revalidatePath('/factory');
   return { ok: true };
+}
+
+/**
+ * Set the factory's cost for a job from the price check (Keenan, 2026-12-12).
+ *   'dispute'  the factory entered a different number: Keenan's replaces it
+ *              and the factory is TOLD — both numbers on its job page, a line
+ *              in its To do — and can answer by entering its cost again.
+ *   'quiet'    the number just changes; the factory is not told.
+ * Either way the factory's own entry stays in the history ("the factory said
+ * $X"), so nothing it entered is lost. The latest entry is the cost in force.
+ */
+export async function setCostFromCheck(orderId: string, amountRaw: string, mode: 'dispute' | 'quiet'): Promise<Result> {
+  await requireRole('staff');
+  const actor = await currentActor();
+  const order = await repo.getOrderRow(String(orderId ?? ''));
+  if (!order || order.deletedAt || !isFactoryJob(order)) return { ok: false, error: 'That order was not found. Reload the page.' };
+  const cost = parseMoney(amountRaw);
+  if (cost === null || cost <= 0) return { ok: false, error: 'The price must be an amount in US dollars, like 1250 or 1250.50.' };
+  if (mode !== 'dispute' && mode !== 'quiet') return { ok: false, error: 'Choose how to set it.' };
+  const now = jobMoneyOf(await repo.historyByActions([order.id], MONEY_ACTIONS), false);
+  if (mode === 'dispute' && now.factorySaid === null) return { ok: false, error: 'The factory has not entered a cost on this job, so there is nothing to dispute. Set the price instead.' };
+  // Same number, same standing: nothing to write. (A dispute over an identical quiet number still gets recorded.)
+  if (now.cost === cost && (mode === 'quiet' || now.disputed)) return { ok: true };
+  await repo.appendLog([
+    logEntry({
+      orderId: order.id, action: 'factory_cost', field: mode === 'dispute' ? POWERPLAY_DISPUTE : POWERPLAY_COST,
+      // For a dispute, "from" is what the FACTORY said — that is the number being disputed.
+      fromValue: mode === 'dispute' ? String(now.factorySaid) : now.cost === null ? '' : String(now.cost),
+      toValue: String(cost),
+      summary: mode === 'dispute'
+        ? `Disputed the factory's cost: they entered ${usd(now.factorySaid!)}, set to ${usd(cost)} USD`
+        : now.cost === null ? `Set the factory's cost: ${usd(cost)} USD` : `Changed the factory's cost: ${usd(now.cost)} → ${usd(cost)} USD`,
+      actorEmail: actor.email, actorName: actor.name,
+    }),
+  ]);
+  refresh();
+  for (const path of [`/orders/${order.id}`, '/orders', '/factory', `/factory/jobs/${order.id}`]) revalidatePath(path);
+  return { ok: true };
+}
+
+/**
+ * Put the standard price on every job that has NO cost yet — the first pass
+ * over the books. Only jobs whose every item has a rate; never one the
+ * factory (or Keenan) already has a number on. Quiet: nothing is flagged.
+ */
+export async function fillStandardCosts(): Promise<{ ok: true; filled: number; skipped: number } | { ok: false; error: string }> {
+  await requireRole('staff');
+  const actor = await currentActor();
+  const [all, settings] = await Promise.all([repo.listOrders({ status: 'all', includeCompleted: true }), repo.getSettings()]);
+  const orders = all.filter(isFactoryJob);
+  const history = orders.length ? await repo.historyByActions(orders.map((o) => o.id), MONEY_ACTIONS) : [];
+  const entries = [];
+  let skipped = 0;
+  for (const o of orders) {
+    if (jobMoneyOf(history.filter((h) => h.orderId === o.id), false).cost !== null) continue;
+    const x = expectedCostOf(o, settings.factoryRates);
+    if (x.unpriced.length > 0 || x.cents <= 0) {
+      skipped += 1;
+      continue;
+    }
+    entries.push(logEntry({
+      orderId: o.id, action: 'factory_cost', field: POWERPLAY_COST, fromValue: '', toValue: String(x.cents),
+      summary: `Set the factory's cost to the standard price: ${usd(x.cents)} USD`,
+      actorEmail: actor.email, actorName: actor.name,
+    }));
+  }
+  if (entries.length) await repo.appendLog(entries);
+  refresh();
+  revalidatePath('/orders');
+  revalidatePath('/factory');
+  return { ok: true, filled: entries.length, skipped };
 }

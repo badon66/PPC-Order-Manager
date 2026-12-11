@@ -39,8 +39,18 @@ export function FactoryCost({ orderId, money }: { orderId: string; money: JobMon
 
   const missing = money.cost === null;
   return (
-    <section className={`rounded-xl border bg-surface p-3 ${missing ? 'border-2 border-ppc-gold' : 'border-line'}`}>
+    <section id="cost" className={`scroll-mt-24 rounded-xl border bg-surface p-3 ${missing ? 'border-2 border-ppc-gold' : 'border-line'}`}>
       <h2 className="text-sm font-bold uppercase tracking-wide text-ppc-gold">Cost · US dollars</h2>
+      {money.disputed && money.cost !== null && (
+        <div className="mt-2 rounded-lg border-2 border-amber-400/70 bg-amber-400/10 p-2.5 text-sm">
+          <p className="font-bold text-amber-100">Powerplay disputed your cost.</p>
+          <p className="mt-0.5">
+            You entered <span className="font-semibold tabular-nums">{money.factorySaid === null ? 'no cost' : usd(money.factorySaid)}</span>. Powerplay set{' '}
+            <span className="font-semibold tabular-nums">{usd(money.cost)}</span>.
+          </p>
+          <p className="mt-1 text-xs">If their number is right, do nothing. If it is wrong, press “Change the cost” and enter the correct one. Powerplay is told.</p>
+        </div>
+      )}
 
       {editing ? (
         <div className="mt-2 space-y-2">

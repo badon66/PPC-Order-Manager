@@ -3,7 +3,7 @@ import { loadFinances } from '@/lib/finance-load';
 import { inYear, sortRows, totalsOf, yearsOf, type FinanceSort } from '@/lib/finance';
 import { usd } from '@/lib/factory/money';
 import { today } from '@/lib/dates';
-import { AddOldOrder, ArchivedOldOrders, FinanceTable } from '@/components/finance-table';
+import { AddOldOrder, ArchivedOldOrders, FillStandardPrices, FinanceTable } from '@/components/finance-table';
 import { SendMoneyForm } from '@/components/factory/send-money';
 import { PaymentsList } from '@/components/factory/payments-list';
 
@@ -107,7 +107,11 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
       </section>
 
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <AddOldOrder defaultDate={now} />
+        <div className="flex flex-wrap items-center gap-2">
+          <AddOldOrder defaultDate={now} />
+          {/* Across every year: this is the first pass over the books, not a view of one year. */}
+          <FillStandardPrices count={all.filter((r) => r.kind === 'order' && r.factoryCost === null && r.standard?.complete).length} />
+        </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-muted">Sort:</span>
           {SORTS.map(([k, label]) => <Link key={k} href={link(year, k)} className={pill(sort === k)}>{label}</Link>)}

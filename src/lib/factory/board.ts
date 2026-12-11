@@ -108,7 +108,14 @@ export interface FactoryReminder {
  */
 export function remindersFor(card: FactoryJobCard, today: string): FactoryReminder[] {
   // The one thing still asked of a job that's off the list: the tracking number they said was coming.
-  if (card.done) return card.trackingMissing ? [{ orderId: card.id, teamName: card.teamName, text: 'Shipped — add the tracking number', tone: 'act' }] : [];
+  if (card.done) {
+    // A job that's off the list is still asked for two things: the tracking number they said was coming,
+    // and an answer when Powerplay disputes its cost (Keenan goes back over old jobs).
+    const closed: FactoryReminder[] = [];
+    if (card.trackingMissing) closed.push({ orderId: card.id, teamName: card.teamName, text: 'Shipped — add the tracking number', tone: 'act' });
+    if (card.money.disputed) closed.push({ orderId: card.id, teamName: card.teamName, text: 'Powerplay disputed your cost — check it and enter it again if theirs is wrong', tone: 'act' });
+    return closed;
+  }
   const out: FactoryReminder[] = [];
   const add = (text: string, tone: ReminderTone) => out.push({ orderId: card.id, teamName: card.teamName, text, tone });
   if (card.trackingMissing) add('Shipped — add the tracking number', 'act');
@@ -121,6 +128,7 @@ export function remindersFor(card: FactoryJobCard, today: string): FactoryRemind
   if (state.step === null && !state.pending && card.powerplay === 'making') add('New job — mark it Received', 'act');
   // Only for a job being made now: orders finished before the dashboard existed aren't chased for a cost.
   if (card.money.cost === null && card.powerplay === 'making') add('Enter your cost for this job', 'act');
+  if (card.money.disputed) add('Powerplay disputed your cost — check it and enter it again if theirs is wrong', 'act');
   if (state.pending) add(`${FACTORY_STEP_LABEL[state.pending.step]} is waiting for Powerplay to approve`, 'info');
   if (state.step === 'shipped' && !state.pending) {
     // Shipped and approved, but Powerplay still has the order open: nothing for the factory to do.

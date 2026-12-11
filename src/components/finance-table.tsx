@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { saveFinanceOrder, saveLedgerOrder, setLedgerOrderArchived } from '@/app/finances/actions';
+import { fillStandardCosts, saveFinanceOrder, saveLedgerOrder, setCostFromCheck, setLedgerOrderArchived } from '@/app/finances/actions';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { centsToInput, usd } from '@/lib/factory/money';
 import { formatShort } from '@/lib/dates';
@@ -65,7 +65,7 @@ function OrderEditor({ r, onDone }: { r: FinanceRow; onDone: () => void }) {
             Paid in full
           </button>
         </div>
-        <Box id={`cost-${r.id}`} label="Factory cost · USD" value={v.factoryCost} onChange={set('factoryCost')} hint="The factory sees this number too." />
+        <Box id={`cost-${r.id}`} label="Factory cost · USD" value={v.factoryCost} onChange={set('factoryCost')} hint="Changes the number without telling the factory. Use Check price to dispute." />
         <Box id={`ship-${r.id}`} label="Extra shipping · USD" value={v.factoryShipping} onChange={set('factoryShipping')} placeholder="included" />
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -81,6 +81,176 @@ function OrderEditor({ r, onDone }: { r: FinanceRow; onDone: () => void }) {
       </p>
       {msg && <p className={`text-sm font-semibold ${msg.ok ? 'text-emerald-300' : 'text-red-300'}`}>{msg.text}</p>}
     </div>
+  );
+}
+
+/**
+ * What the button on a line says. A price with an item that has no rate is
+ * only PART of the price, so a cost above it proves nothing — that is
+ * "part price", never a flag. A cost below even the priced part is a flag.
+ */
+type PriceCheck = 'none' | 'match' | 'part' | 'off';
+function priceCheckOf(s: NonNullable<FinanceRow['standard']>): PriceCheck {
+  if (s.diff === null) return 'none';
+  if (!s.complete) return s.diff < 0 ? 'off' : 'part';
+  return s.diff === 0 ? 'match' : 'off';
+}
+const CHECK_TONE: Record<PriceCheck, string> = {
+  none: 'border-line text-muted hover:text-ppc-gold',
+  part: 'border-line text-muted hover:text-ppc-gold',
+  match: 'border-emerald-500/50 text-emerald-300',
+  off: 'border-amber-400/60 text-amber-200',
+};
+function priceCheckLabel(s: NonNullable<FinanceRow['standard']>): string {
+  const state = priceCheckOf(s);
+  if (state === 'none') return s.complete ? `Check price · ${usd(s.cents)}` : 'Check price';
+  if (state === 'part') return 'Check price · part only';
+  if (state === 'match') return '✓ matches';
+  return `⚑ ${usd(Math.abs(s.diff ?? 0))} ${(s.diff ?? 0) > 0 ? 'over' : 'under'}`;
+}
+
+/**
+ * "Check price": what the job should cost at the standard rates, line by
+ * line, beside what the factory entered — and, when they don't agree, the
+ * two ways to put Keenan's number in: DISPUTE it (the factory is told and
+ * shown both numbers) or set it quietly (the factory is not told). What the
+ * factory entered is kept either way.
+ */
+function PriceCheck({ r, onDone }: { r: FinanceRow; onDone: () => void }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const s = r.standard;
+  // Prefilled only with a WHOLE price: a part price (an item has no rate) is not a number to put on the order.
+  const [mine, setMine] = useState(s && s.complete ? centsToInput(s.cents) : '');
+  const [error, setError] = useState<string | null>(null);
+  if (!s) return null;
+
+  const run = (mode: 'dispute' | 'quiet') =>
+    start(async () => {
+      setError(null);
+      const res = await setCostFromCheck(r.id, mine, mode);
+      if (!res.ok) return setError(res.error);
+      router.refresh();
+      onDone();
+    });
+
+  const agrees = r.factoryCost !== null && s.complete && s.diff === 0;
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wide text-ppc-gold">Standard price · USD</p>
+          {s.lines.length === 0 ? (
+            <p className="mt-1 text-sm text-muted">This order has no quantities to price yet.</p>
+          ) : (
+            <table className="mt-1 w-full text-sm">
+              <tbody>
+                {s.lines.map((l) => (
+                  <tr key={l.label} className="border-b border-line/40">
+                    <td className="py-1">{l.qty} × {l.label}</td>
+                    <td className="py-1 text-right tabular-nums text-muted">{l.each === null ? 'no rate' : `@ ${usd(l.each)}`}</td>
+                    <td className="py-1 pl-3 text-right tabular-nums">{l.each === null ? <span className="text-amber-200">—</span> : usd(l.qty * l.each)}</td>
+                  </tr>
+                ))}
+                <tr className="font-bold">
+                  <td className="py-1.5" colSpan={2}>Standard price{s.complete ? '' : ' (priced items only)'}</td>
+                  <td className="py-1.5 pl-3 text-right tabular-nums text-ppc-gold">{usd(s.cents)}</td>
+                </tr>
+              </tbody>
+            </table>
+          )}
+          {s.unpriced.length > 0 && (
+            <p className="mt-1 text-xs text-amber-200">
+              No rate for: {s.unpriced.join(', ')}. Add the rate in <Link href="/settings" className="font-semibold underline">Settings</Link> for a full price.
+            </p>
+          )}
+          <p className="mt-1 text-xs text-muted">Spares and jerseys kept for Powerplay are counted. Extra shipping is not part of this.</p>
+        </div>
+
+        <div className="rounded-lg border border-line bg-surface p-3">
+          <dl className="grid grid-cols-2 gap-y-1 text-sm tabular-nums">
+            <dt className="text-muted">Cost on the order now</dt>
+            <dd className="text-right font-semibold">{r.factoryCost === null ? 'none' : usd(r.factoryCost)}{r.costFrom === 'powerplay' ? ' (set by you)' : r.costFrom === 'factory' ? ' (factory)' : ''}</dd>
+            {r.factorySaid !== null && r.costFrom === 'powerplay' && (
+              <>
+                <dt className="text-muted">The factory entered</dt>
+                <dd className="text-right font-semibold">{usd(r.factorySaid)}{r.disputed ? ' · disputed' : ''}</dd>
+              </>
+            )}
+            <dt className="text-muted">{s.complete ? 'Standard price' : 'Standard price (part only)'}</dt>
+            <dd className="text-right font-semibold">{usd(s.cents)}</dd>
+            {s.diff !== null && (s.complete || s.diff < 0) && (
+              <>
+                <dt className="font-semibold">Difference</dt>
+                <dd className={`text-right font-bold ${s.diff === 0 ? 'text-emerald-300' : 'text-amber-300'}`}>
+                  {s.diff === 0 ? (s.complete ? 'none ✓' : 'none') : `${usd(Math.abs(s.diff))} ${s.diff > 0 ? 'over' : 'under'}`}
+                </dd>
+              </>
+            )}
+          </dl>
+          {agrees ? (
+            <p className="mt-3 text-sm font-semibold text-emerald-300">The cost matches the standard price. Nothing to do.</p>
+          ) : (
+            <div className="mt-3 border-t border-line pt-3">
+              <label htmlFor={`mine-${r.id}`} className="text-xs font-medium text-muted">The price it should be · USD</label>
+              <input id={`mine-${r.id}`} type="text" inputMode="decimal" value={mine} onChange={(e) => setMine(e.target.value)} className="mt-1 w-full" placeholder="0.00" />
+              <div className="mt-2 flex flex-wrap gap-2">
+                {r.factorySaid !== null && (
+                  <button type="button" disabled={pending || !mine.trim()} onClick={() => run('dispute')} className="rounded-lg bg-ppc-gold px-3.5 py-2 text-sm font-bold text-black hover:bg-ppc-gold-dim disabled:opacity-50">
+                    Dispute and set this price
+                  </button>
+                )}
+                <button type="button" disabled={pending || !mine.trim()} onClick={() => run('quiet')} className={`rounded-lg px-3.5 py-2 text-sm font-bold disabled:opacity-50 ${r.factorySaid !== null ? 'border border-line hover:border-ppc-gold/60 hover:text-ppc-gold' : 'bg-ppc-gold text-black hover:bg-ppc-gold-dim'}`}>
+                  {r.factorySaid !== null ? 'Set it without telling the factory' : 'Set this price'}
+                </button>
+              </div>
+              <p className="mt-2 text-xs text-muted">
+                {r.factorySaid !== null
+                  ? 'Dispute: the factory sees both numbers on its dashboard and can enter its cost again. Without telling: the number just changes. What the factory entered is kept on record either way.'
+                  : 'The factory has not entered a cost here. It will see this number and can enter its own later, which you would then see as a difference.'}
+              </p>
+            </div>
+          )}
+          {error && <p className="mt-2 text-sm font-semibold text-red-300">{error}</p>}
+        </div>
+      </div>
+      <button type="button" disabled={pending} onClick={onDone} className="text-xs font-semibold text-muted hover:text-ppc-gold">Close</button>
+    </div>
+  );
+}
+
+/** First pass over the books: the standard price on every order that has no cost at all. */
+export function FillStandardPrices({ count }: { count: number }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [asking, setAsking] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  if (count === 0 && !msg) return null;
+  return (
+    <>
+      {count > 0 && (
+        <button type="button" disabled={pending} onClick={() => setAsking(true)} className="rounded-lg border border-line px-3 py-2 text-sm font-semibold hover:border-ppc-gold/60 hover:text-ppc-gold disabled:opacity-50">
+          {pending ? 'Filling in…' : `Fill in the standard price on ${count} order${count === 1 ? '' : 's'} with no cost`}
+        </button>
+      )}
+      {msg && <span className="text-sm font-semibold text-emerald-300">{msg}</span>}
+      {asking && (
+        <ConfirmDialog
+          title={`Set the standard price on ${count} order${count === 1 ? '' : 's'}?`}
+          onClose={() => setAsking(false)}
+          actions={
+            <button
+              type="button" className="rounded-lg bg-ppc-gold px-4 py-2.5 text-sm font-bold text-black hover:bg-ppc-gold-dim"
+              onClick={() => { setAsking(false); start(async () => { const r = await fillStandardCosts(); setMsg(r.ok ? `Filled in ${r.filled}.${r.skipped ? ` ${r.skipped} left alone (an item has no rate).` : ''}` : r.error); router.refresh(); }); }}
+            >
+              Yes, fill them in
+            </button>
+          }
+        >
+          <p>Only orders with no factory cost at all, and only where every item has a rate. Orders that already have a cost are not touched. The factory sees these numbers as the cost and can enter its own.</p>
+        </ConfirmDialog>
+      )}
+    </>
   );
 }
 
@@ -260,6 +430,8 @@ function SelectionBar({ rows, onClear }: { rows: FinanceRow[]; onClear: () => vo
 
 export function FinanceTable({ rows, ledger, hasRate, today }: { rows: FinanceRow[]; ledger: LedgerOrder[]; hasRate: boolean; today: string }) {
   const [editing, setEditing] = useState<string | null>(null);
+  /** The line whose price check is open (its own panel, apart from Edit). */
+  const [checking, setChecking] = useState<string | null>(null);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [last, setLast] = useState<number | null>(null);
   const keyOf = (r: FinanceRow) => `${r.kind}:${r.id}`;
@@ -341,6 +513,17 @@ export function FinanceTable({ rows, ledger, hasRate, today }: { rows: FinanceRo
                 <td className="border-l border-line/50 px-3 py-2.5 text-right tabular-nums">
                   {r.factoryCost === null ? <span className="font-semibold text-amber-200">No cost</span> : <span className="font-semibold">{usd(r.factoryCost)}</span>}
                   {r.factoryShipping > 0 && <div className="text-[0.7rem] text-muted">+ {usd(r.factoryShipping)} ship</div>}
+                  {r.costFrom === 'powerplay' && r.factorySaid !== null && (
+                    <div className={`text-[0.7rem] ${r.disputed ? 'font-semibold text-amber-200' : 'text-muted'}`}>{r.disputed ? 'disputed · ' : ''}factory said {usd(r.factorySaid)}</div>
+                  )}
+                  {r.standard && r.standard.lines.length > 0 && (
+                    <button
+                      type="button" onClick={() => { setChecking(checking === key ? null : key); setEditing(null); }} aria-expanded={checking === key}
+                      className={`ml-auto mt-1 block whitespace-nowrap rounded border px-1.5 py-0.5 text-[0.7rem] font-semibold ${CHECK_TONE[priceCheckOf(r.standard)]}`}
+                    >
+                      {priceCheckLabel(r.standard)}
+                    </button>
+                  )}
                 </td>
                 <td className="px-3 py-2.5 text-right tabular-nums">{r.factoryPaid ? usd(r.factoryPaid) : dash}</td>
                 <td className={`px-3 py-2.5 text-right tabular-nums ${r.factoryOwed > 0 ? 'font-bold text-amber-300' : ''}`}>
@@ -351,11 +534,18 @@ export function FinanceTable({ rows, ledger, hasRate, today }: { rows: FinanceRo
                   {r.profit === null ? <span className="text-muted" title={hasRate ? 'Needs a price and a factory cost' : 'Set the exchange rate first'}>—</span> : <span className="font-semibold">{cad(r.profit)}</span>}
                 </td>
                 <td className="px-3 py-2.5 text-right">
-                  <button type="button" onClick={() => setEditing(open ? null : key)} aria-expanded={open} className="rounded-lg border border-line bg-surface-2 px-3 py-1.5 text-xs font-semibold hover:border-ppc-gold/60 hover:text-ppc-gold">
+                  <button type="button" onClick={() => { setEditing(open ? null : key); setChecking(null); }} aria-expanded={open} className="rounded-lg border border-line bg-surface-2 px-3 py-1.5 text-xs font-semibold hover:border-ppc-gold/60 hover:text-ppc-gold">
                     {open ? 'Close' : 'Edit'}
                   </button>
                 </td>
               </tr>,
+              checking === key && r.kind === 'order' && (
+                <tr key={`${key}:check`} className="border-b border-line bg-surface-2/60">
+                  <td colSpan={10} className="px-3 pb-4 pt-2">
+                    <PriceCheck r={r} onDone={() => setChecking(null)} />
+                  </td>
+                </tr>
+              ),
               open && (
                 <tr key={`${key}:edit`} className="border-b border-line bg-surface-2/60">
                   <td colSpan={10} className="px-3 pb-4 pt-1">

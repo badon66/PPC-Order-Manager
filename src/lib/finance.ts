@@ -1,11 +1,11 @@
 import { STATUS_META } from './constants';
 import { paymentLabel, paymentsOn } from './payments';
 import { orderValueOf } from './pricing';
-import { parseMoney, type JobMoney } from './factory/money';
+import { expectedCostOf, parseMoney, type ExpectedLine, type JobMoney } from './factory/money';
 import { healPayments, orderDay, type PoolPayment } from './factory/pool';
 
 export { orderDay };
-import type { Order } from './types';
+import type { FactoryRates, Order } from './types';
 
 /**
  * The Finances tab (Keenan, 2026-12-04). KEENAN ONLY — money rule, CLAUDE.md.
@@ -138,6 +138,33 @@ export interface FinanceRow {
 
   /** CAD cents: invoice − factory total × rate. null without a price, a cost or a rate. */
   profit: number | null;
+
+  /** What the job should cost at the standard rates (Settings). null for an old order: it has no build to price. */
+  standard: StandardPrice | null;
+  /** Who the factory cost in force came from. */
+  costFrom: 'factory' | 'powerplay' | null;
+  /** The last cost the factory itself entered, kept when Powerplay set its own over it. */
+  factorySaid: number | null;
+  /** Powerplay's cost stands as a dispute the factory hasn't answered. */
+  disputed: boolean;
+}
+
+export interface StandardPrice {
+  lines: ExpectedLine[];
+  /** USD cents, over the items that have a rate. */
+  cents: number;
+  /** Items with no rate set, left out of `cents`. */
+  unpriced: string[];
+  /** Every item on the order has a rate, and there's something to price: `cents` is the whole job. */
+  complete: boolean;
+  /** factory cost − standard (extra shipping aside). null with no cost. */
+  diff: number | null;
+}
+
+export function standardPriceOf(o: Parameters<typeof expectedCostOf>[0], rates: FactoryRates, cost: number | null): StandardPrice {
+  const x = expectedCostOf(o, rates);
+  const complete = x.unpriced.length === 0 && x.cents > 0;
+  return { lines: x.lines, cents: x.cents, unpriced: x.unpriced, complete, diff: cost === null ? null : cost - x.cents };
 }
 
 const toCents = (dollars: number) => Math.round(dollars * 100);
@@ -147,7 +174,7 @@ export function profitCents(invoice: number | null, factoryTotalUsd: number | nu
   return invoice - Math.round(factoryTotalUsd * usdToCad);
 }
 
-export function rowOfOrder(o: Order, money: JobMoney, usdToCad: number | null): FinanceRow {
+export function rowOfOrder(o: Order, money: JobMoney, usdToCad: number | null, rates?: FactoryRates): FinanceRow {
   const value = orderValueOf(o);
   const invoice = value === null ? null : toCents(value);
   const state = paymentsOn(o);
@@ -180,6 +207,10 @@ export function rowOfOrder(o: Order, money: JobMoney, usdToCad: number | null): 
     factoryOwed: money.balance,
     factoryDueNow: money.dueNow,
     profit: profitCents(invoice, money.cost === null ? null : money.total, usdToCad),
+    standard: rates ? standardPriceOf(o, rates, money.cost) : null,
+    costFrom: money.costFrom,
+    factorySaid: money.factorySaid,
+    disputed: money.disputed,
   };
 }
 
@@ -207,6 +238,10 @@ export function rowOfLedger(l: LedgerOrder, usdToCad: number | null, potShare = 
     // An old order is finished: whatever is left is due.
     factoryDueNow: Math.max(0, owed),
     profit: profitCents(l.invoiceTotal > 0 ? l.invoiceTotal : null, l.factoryCost > 0 ? l.factoryCost : null, usdToCad),
+    standard: null,
+    costFrom: l.factoryCost > 0 ? 'powerplay' : null,
+    factorySaid: null,
+    disputed: false,
   };
 }
 
