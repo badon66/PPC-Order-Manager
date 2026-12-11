@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { standardPriceOf, cleanLedgerInput, financeCsv, healLedger, inYear, orderDay, rowOfLedger, rowOfOrder, sortRows, totalsOf, yearsOf, type LedgerOrder } from '@/lib/finance';
 import { jobMoneyOf } from '@/lib/factory/money';
 import { describeChange, POWERPLAY_COST, POWERPLAY_DISPUTE } from '@/lib/factory/changes';
+import { POWERPLAY_KEEP } from '@/lib/factory/money';
 import { jobCardOf, remindersFor } from '@/lib/factory/board';
 import { factoryViewOf, logEntry, publicViewOf } from '@/lib/data/logic';
 import { blankOrder } from '@/lib/order-utils';
@@ -107,8 +108,8 @@ test('what the old-order form sends is checked, never guessed', () => {
 });
 
 test('a damaged or old ledger row never breaks the page', () => {
-  assert.deepEqual(healLedger(null), { orders: [], payments: [] });
-  assert.deepEqual(healLedger({ orders: 'nope' }), { orders: [], payments: [] });
+  assert.deepEqual(healLedger(null), { orders: [], payments: [], marks: {} });
+  assert.deepEqual(healLedger({ orders: 'nope' }), { orders: [], payments: [], marks: {} });
   const h = healLedger({ orders: [null, 7, { id: 'a', teamName: 'A', invoiceTotal: -5, factoryCost: 1.5, date: 'bad' }, { noId: true }] });
   assert.equal(h.orders.length, 1);
   assert.deepEqual([h.orders[0].invoiceTotal, h.orders[0].factoryCost, h.orders[0].date, h.orders[0].archivedAt, h.orders[0].customerPaid], [0, 0, '', null, 0]);
@@ -191,4 +192,38 @@ test('what the customer has paid is money: on neither sheet, and nothing public 
       assert.equal(src.includes(banned), false, `${f} must not touch ${banned}`);
     }
   }
+});
+
+test('"keep it how it is" changes no number and holds only until the cost changes', () => {
+  const f1 = e('factory_cost', { field: 'factoryCost', toValue: '100000' });
+  const keep = e('factory_cost', { field: POWERPLAY_KEEP, fromValue: '100000', toValue: '100000' });
+  const a = jobMoneyOf([f1, keep], false);
+  assert.deepEqual([a.cost, a.costFrom, a.factorySaid, a.disputed, a.kept], [100000, 'factory', 100000, false, true]);
+  // The factory changes its number afterwards: that is a new number to look at.
+  const b = jobMoneyOf([f1, keep, e('factory_cost', { field: 'factoryCost', toValue: '130000' })], false);
+  assert.deepEqual([b.cost, b.kept], [130000, false]);
+  // Nothing about it is said to the factory.
+  assert.equal(describeChange(keep), null);
+});
+
+test('a dispute carries the reason to the factory', () => {
+  const f1 = e('factory_cost', { field: 'factoryCost', toValue: '100000' });
+  const d = e('factory_cost', { field: POWERPLAY_DISPUTE, fromValue: '100000', toValue: '82500', reason: '22 jerseys at $25 and 22 socks at $12.50' });
+  assert.equal(jobMoneyOf([f1, d], false).disputeReason, '22 jerseys at $25 and 22 socks at $12.50');
+  assert.match(describeChange(d) ?? '', /Why: “22 jerseys at \$25/);
+  // Answered: the reason goes with the dispute.
+  assert.equal(jobMoneyOf([f1, d, e('factory_cost', { field: 'factoryCost', toValue: '90000' })], false).disputeReason, '');
+});
+
+test('extra jerseys for Powerplay are spelled out to the factory, with the count', () => {
+  const k = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => ({ id: `k${i}`, setIndex: 0, number: '7', name: '', size: 'Senior Large' })));
+  const line = describeChange(e('field_changed', { field: 'keeperJerseys', fromValue: null, toValue: k(2) })) ?? '';
+  assert.match(line, /Make 2 EXTRA jerseys for Powerplay and KEEP them at the warehouse/);
+  assert.match(line, /do NOT ship/);
+  assert.match(describeChange(e('field_changed', { field: 'keeperJerseys', fromValue: k(2), toValue: k(1) })) ?? '', /Make 1 EXTRA jersey .*\(was 2\)/);
+  assert.match(describeChange(e('field_changed', { field: 'keeperJerseys', fromValue: k(1), toValue: null })) ?? '', /No extra jerseys/);
+  const o = order({ keeperJerseys: JSON.parse(k(2)) });
+  assert.ok(remindersFor(jobCardOf(o, [], []), '2026-12-05').some((r) => /Make 2 EXTRA jerseys for Powerplay/.test(r.text)));
+  // …and the customer's sheet knows nothing of them.
+  assert.equal(/keeper/i.test(JSON.stringify(publicViewOf(o, [], []))), false);
 });

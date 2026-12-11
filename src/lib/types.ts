@@ -1156,6 +1156,9 @@ export type ChangeAction =
   | 'factory_finish_date'
   | 'factory_seen'
   | 'factory_ack'
+  /** A "What's new" line put aside / brought back on the factory's dashboard (`field` = that line's entry id). */
+  | 'factory_feed_archived'
+  | 'factory_feed_restored'
   /** What Powerplay owes the factory — see lib/factory/money.ts. */
   | 'factory_cost'
   | 'factory_shipping'
@@ -1174,6 +1177,8 @@ export interface ChangeLogEntry {
   snapshot?: Order;
   /** The note itself, on a `page_note` entry. */
   note?: PageNote;
+  /** Why — Keenan's words on a disputed factory cost. Shown to the factory. */
+  reason?: string;
   actorEmail: string;
   actorName: string;
   at: string;

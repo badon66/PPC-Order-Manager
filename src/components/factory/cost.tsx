@@ -48,6 +48,7 @@ export function FactoryCost({ orderId, money }: { orderId: string; money: JobMon
             You entered <span className="font-semibold tabular-nums">{money.factorySaid === null ? 'no cost' : usd(money.factorySaid)}</span>. Powerplay set{' '}
             <span className="font-semibold tabular-nums">{usd(money.cost)}</span>.
           </p>
+          {money.disputeReason && <p className="mt-1 rounded border border-amber-400/40 bg-black/20 px-2 py-1">Why: “{money.disputeReason}”</p>}
           <p className="mt-1 text-xs">If their number is right, do nothing. If it is wrong, press “Change the cost” and enter the correct one. Powerplay is told.</p>
         </div>
       )}

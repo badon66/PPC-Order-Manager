@@ -56,6 +56,31 @@ export function healPayments(raw: unknown): PoolPayment[] {
     }));
 }
 
+/**
+ * PAID MARKS (Keenan, 2026-12-11): he ticks an order paid, or not paid, by
+ * hand, and that is the answer for that order whatever the pot would do.
+ *   'paid'    the order is paid in full. Its cost comes out of the pot first.
+ *   'unpaid'  the pot skips it, however old it is.
+ *   no mark   the pot decides, oldest first, with whatever the marks left.
+ * Stored beside the payments (`marks` in the same row), keyed like a PoolJob.
+ */
+export type PaidMark = 'paid' | 'unpaid';
+export type PaidMarks = Record<string, { state: PaidMark; at: string }>;
+const MARK_KEY = /^(old:)?[A-Za-z0-9_-]{1,80}$/;
+
+export function healMarks(raw: unknown): PaidMarks {
+  const marks = (raw as { marks?: unknown } | null)?.marks;
+  const out: PaidMarks = {};
+  if (!marks || typeof marks !== 'object' || Array.isArray(marks)) return out;
+  for (const key of Object.keys(marks)) {
+    const m = (marks as Record<string, unknown>)[key] as { state?: unknown; at?: unknown } | null;
+    if (!MARK_KEY.test(key) || !m || (m.state !== 'paid' && m.state !== 'unpaid')) continue;
+    out[key] = { state: m.state, at: typeof m.at === 'string' ? m.at : '' };
+  }
+  return out;
+}
+export const isMarkKey = (key: unknown): key is string => typeof key === 'string' && MARK_KEY.test(key);
+
 export const livePayments = (list: PoolPayment[]) => list.filter((p) => !p.voidedAt);
 export const potOf = (list: PoolPayment[]) => livePayments(list).reduce((n, p) => n + p.cents, 0);
 
@@ -111,6 +136,12 @@ export interface PoolState {
   left: number;
   pot: number;
   payments: PoolPayment[];
+  /** The orders Keenan ticked paid / not paid himself. */
+  marks: Map<string, PaidMark>;
+  /** What the orders ticked paid add up to. */
+  markedPaid: number;
+  /** Ticked paid for more than has been entered as sent: the difference. 0 when the pot covers the ticks. */
+  short: number;
 }
 
 /** Pure: the pot laid out, from the orders, their money history and the stored ledger. */
@@ -126,6 +157,14 @@ export function poolStateOf(
     const m = jobMoneyOf(history.filter((h) => h.orderId === o.id), false);
     return { key: o.id, date: orderDay(o), need: Math.max(0, m.balance) };
   });
-  const { shares, left } = sharePot([...jobs, ...oldJobs(rawLedger)], pot);
-  return { shares, left, pot, payments };
+  const stored = healMarks(rawLedger);
+  const marks = new Map<string, PaidMark>();
+  const all = [...jobs, ...oldJobs(rawLedger)];
+  for (const j of all) if (stored[j.key]) marks.set(j.key, stored[j.key].state);
+  // Ticked paid: paid in full, out of the pot before anything else. Ticked not paid: the pot passes it by.
+  const ticked = all.filter((j) => marks.get(j.key) === 'paid');
+  const markedPaid = ticked.reduce((n, j) => n + Math.max(0, j.need), 0);
+  const { shares, left } = sharePot(all.filter((j) => !marks.has(j.key)), Math.max(0, pot - markedPaid));
+  for (const j of ticked) if (j.need > 0) shares.set(j.key, j.need);
+  return { shares, left, pot, payments, marks, markedPaid, short: Math.max(0, markedPaid - pot) };
 }

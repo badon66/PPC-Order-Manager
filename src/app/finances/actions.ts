@@ -5,11 +5,13 @@ import { repo } from '@/lib/data';
 import { logEntry } from '@/lib/data/logic';
 import { currentActor, requireRole } from '@/lib/auth';
 import { newId } from '@/lib/order-utils';
-import { expectedCostOf, jobMoneyOf, MONEY_ACTIONS, parseMoney, POWERPLAY_COST, POWERPLAY_DISPUTE, usd } from '@/lib/factory/money';
+import { expectedCostOf, jobMoneyOf, MONEY_ACTIONS, parseMoney, DISPUTE_REASON_MAX, POWERPLAY_COST, POWERPLAY_DISPUTE, POWERPLAY_KEEP, usd } from '@/lib/factory/money';
+import { isMarkKey } from '@/lib/factory/pool';
+import { paymentsOn } from '@/lib/payments';
 import { isFactoryJob } from '@/lib/factory/steps';
 import { cleanLedgerInput, healLedger, type LedgerInput } from '@/lib/finance';
 import { isCalendarDate, today } from '@/lib/dates';
-import type { Order } from '@/lib/types';
+import { PAYMENT_KINDS, type Order, type PaymentKind } from '@/lib/types';
 
 /**
  * What Keenan can change from the Finances tab. Admin only.
@@ -149,6 +151,8 @@ export async function recordPoolPayment(
   amountRaw: string,
   dateRaw: string,
   noteRaw = '',
+  /** Lines ticked on the list: marked paid with this payment (order ids, or `old:<id>`). */
+  paidKeys: string[] = [],
 ): Promise<{ ok: true; summary: string } | { ok: false; error: string }> {
   await requireRole('staff');
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(String(paymentId ?? ''))) return { ok: false, error: 'Reload the page and try again.' };
@@ -161,12 +165,20 @@ export async function recordPoolPayment(
   const ledger = healLedger(await repo.getFinanceLedger());
   if (ledger.payments.some((p) => p.id === paymentId)) return { ok: true, summary: 'Already recorded.' };
   if (ledger.payments.length >= 5000) return { ok: false, error: 'The list of payments is full.' };
-  ledger.payments.push({ id: paymentId, cents, date, note, createdAt: new Date().toISOString(), voidedAt: null });
+  const at = new Date().toISOString();
+  ledger.payments.push({ id: paymentId, cents, date, note, createdAt: at, voidedAt: null });
+  const keys = (Array.isArray(paidKeys) ? paidKeys : []).filter(isMarkKey).slice(0, 500);
+  for (const key of keys) ledger.marks[key] = { state: 'paid', at };
   await repo.saveFinanceLedger(ledger);
   refresh();
   revalidatePath('/orders');
   revalidatePath('/factory');
-  return { ok: true, summary: `Recorded ${usd(cents)} USD. It comes off your oldest unpaid order first.` };
+  return {
+    ok: true,
+    summary: keys.length
+      ? `Recorded ${usd(cents)} USD and ticked ${keys.length} order${keys.length === 1 ? '' : 's'} paid.`
+      : `Recorded ${usd(cents)} USD. It comes off your oldest unpaid order first, unless you tick orders yourself.`,
+  };
 }
 
 /** Take a payment back out of the pot (entered by mistake), or put it back. Kept either way, with the time. */
@@ -192,18 +204,33 @@ export async function setPoolPaymentVoided(paymentId: string, voided: boolean): 
  * Either way the factory's own entry stays in the history ("the factory said
  * $X"), so nothing it entered is lost. The latest entry is the cost in force.
  */
-export async function setCostFromCheck(orderId: string, amountRaw: string, mode: 'dispute' | 'quiet'): Promise<Result> {
+export async function setCostFromCheck(orderId: string, amountRaw: string, mode: 'dispute' | 'quiet' | 'keep', reasonRaw = ''): Promise<Result> {
   await requireRole('staff');
   const actor = await currentActor();
   const order = await repo.getOrderRow(String(orderId ?? ''));
   if (!order || order.deletedAt || !isFactoryJob(order)) return { ok: false, error: 'That order was not found. Reload the page.' };
+  if (mode !== 'dispute' && mode !== 'quiet' && mode !== 'keep') return { ok: false, error: 'Choose how to set it.' };
+  const now = jobMoneyOf(await repo.historyByActions([order.id], MONEY_ACTIONS), false);
+  if (mode === 'keep') {
+    // "Keep it how it is": the cost is not touched and the factory is told nothing — only the flag goes.
+    if (now.cost === null) return { ok: false, error: 'There is no cost on this order to keep yet.' };
+    if (now.kept) return { ok: true };
+    await repo.appendLog([
+      logEntry({
+        orderId: order.id, action: 'factory_cost', field: POWERPLAY_KEEP, fromValue: String(now.cost), toValue: String(now.cost),
+        summary: `Checked the price and kept the factory's cost as it is: ${usd(now.cost)} USD`,
+        actorEmail: actor.email, actorName: actor.name,
+      }),
+    ]);
+    refresh();
+    return { ok: true };
+  }
   const cost = parseMoney(amountRaw);
   if (cost === null || cost <= 0) return { ok: false, error: 'The price must be an amount in US dollars, like 1250 or 1250.50.' };
-  if (mode !== 'dispute' && mode !== 'quiet') return { ok: false, error: 'Choose how to set it.' };
-  const now = jobMoneyOf(await repo.historyByActions([order.id], MONEY_ACTIONS), false);
+  const reason = mode === 'dispute' ? String(reasonRaw ?? '').replace(/\s+/g, ' ').trim().slice(0, DISPUTE_REASON_MAX) : '';
   if (mode === 'dispute' && now.factorySaid === null) return { ok: false, error: 'The factory has not entered a cost on this job, so there is nothing to dispute. Set the price instead.' };
   // Same number, same standing: nothing to write. (A dispute over an identical quiet number still gets recorded.)
-  if (now.cost === cost && (mode === 'quiet' || now.disputed)) return { ok: true };
+  if (now.cost === cost && (mode === 'quiet' || (now.disputed && now.disputeReason === reason))) return { ok: true };
   await repo.appendLog([
     logEntry({
       orderId: order.id, action: 'factory_cost', field: mode === 'dispute' ? POWERPLAY_DISPUTE : POWERPLAY_COST,
@@ -211,8 +238,9 @@ export async function setCostFromCheck(orderId: string, amountRaw: string, mode:
       fromValue: mode === 'dispute' ? String(now.factorySaid) : now.cost === null ? '' : String(now.cost),
       toValue: String(cost),
       summary: mode === 'dispute'
-        ? `Disputed the factory's cost: they entered ${usd(now.factorySaid!)}, set to ${usd(cost)} USD`
+        ? `Disputed the factory's cost: they entered ${usd(now.factorySaid!)}, set to ${usd(cost)} USD${reason ? ` — “${reason}”` : ''}`
         : now.cost === null ? `Set the factory's cost: ${usd(cost)} USD` : `Changed the factory's cost: ${usd(now.cost)} → ${usd(cost)} USD`,
+      ...(reason ? { reason } : {}),
       actorEmail: actor.email, actorName: actor.name,
     }),
   ]);
@@ -252,4 +280,52 @@ export async function fillStandardCosts(): Promise<{ ok: true; filled: number; s
   revalidatePath('/orders');
   revalidatePath('/factory');
   return { ok: true, filled: entries.length, skipped };
+}
+
+/**
+ * Tick orders paid / not paid to the factory by hand — or hand them back to
+ * the money entered (`null`). His tick is the answer for that order; the pot
+ * works around it (lib/factory/pool.ts).
+ */
+export async function setFactoryPaidMark(keys: string[], state: 'paid' | 'unpaid' | null): Promise<Result> {
+  await requireRole('staff');
+  if (state !== 'paid' && state !== 'unpaid' && state !== null) return { ok: false, error: 'Reload the page and try again.' };
+  const list = (Array.isArray(keys) ? keys : []).filter(isMarkKey).slice(0, 500);
+  if (list.length === 0) return { ok: false, error: 'Tick at least one order first.' };
+  const ledger = healLedger(await repo.getFinanceLedger());
+  const at = new Date().toISOString();
+  for (const key of list) {
+    if (state === null) delete ledger.marks[key];
+    else ledger.marks[key] = { state, at };
+  }
+  await repo.saveFinanceLedger(ledger);
+  refresh();
+  revalidatePath('/orders');
+  revalidatePath('/factory');
+  return { ok: true };
+}
+
+/** One of the three customer payments, ticked on or off from the Finances line. */
+export async function setCustomerPayment(orderId: string, kind: PaymentKind, on: boolean): Promise<Result> {
+  await requireRole('staff');
+  const actor = await currentActor();
+  if (!PAYMENT_KINDS.includes(kind)) return { ok: false, error: 'Reload the page and try again.' };
+  const order = await repo.getOrderRow(String(orderId ?? ''));
+  if (!order || order.deletedAt) return { ok: false, error: 'That order was not found. Reload the page.' };
+  // Start from what the line shows (ticked, or worked out until now), so the first click changes one box only.
+  const state = paymentsOn(order);
+  const have = new Set<PaymentKind>();
+  if (state.initialDeposit) have.add('initial_deposit');
+  if (state.productionDeposit) have.add('production_deposit');
+  if (state.finalPayment) have.add('final_payment');
+  if (on) have.add(kind);
+  else have.delete(kind);
+  try {
+    await repo.updateOrder(order.id, { paymentsReceived: PAYMENT_KINDS.filter((k) => have.has(k)) }, actor);
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+  refresh();
+  revalidatePath('/orders');
+  return { ok: true };
 }

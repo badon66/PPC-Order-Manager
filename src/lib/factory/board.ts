@@ -33,6 +33,8 @@ export interface FactoryJobCard {
   state: FactoryState;
   /** Powerplay's changes since the job was sent, newest first. */
   changes: Array<FactoryChange & { isNew: boolean }>;
+  /** The ones put aside (by the factory or Powerplay), newest first. Kept, can be brought back. */
+  archivedChanges: Array<FactoryChange & { isNew: boolean }>;
   newChanges: number;
   /**
    * Where POWERPLAY has the order, in the factory's terms. An order Powerplay
@@ -75,7 +77,8 @@ export function jobCardOf(o: Order, roster: RosterEntry[], history: ChangeLogEnt
     neededBy: o.estimatedFinishDate ?? null,
     sentAt: o.sentToFactoryAt ?? null,
     state,
-    changes,
+    changes: changes.filter((c) => !c.archivedAt),
+    archivedChanges: changes.filter((c) => c.archivedAt),
     newChanges: changes.filter((c) => c.isNew).length,
     powerplay,
     done: powerplay === 'shipped',
@@ -129,6 +132,10 @@ export function remindersFor(card: FactoryJobCard, today: string): FactoryRemind
   // Only for a job being made now: orders finished before the dashboard existed aren't chased for a cost.
   if (card.money.cost === null && card.powerplay === 'making') add('Enter your cost for this job', 'act');
   if (card.money.disputed) add('Powerplay disputed your cost — check it and enter it again if theirs is wrong', 'act');
+  // Said on every job that has them, for as long as it is being made: these stay at the warehouse.
+  if (card.keepers > 0 && card.powerplay !== 'shipped') {
+    add(`Make ${card.keepers} EXTRA jersey${card.keepers === 1 ? '' : 's'} for Powerplay — keep ${card.keepers === 1 ? 'it' : 'them'} at the warehouse, do NOT ship with the order`, 'info');
+  }
   if (state.pending) add(`${FACTORY_STEP_LABEL[state.pending.step]} is waiting for Powerplay to approve`, 'info');
   if (state.step === 'shipped' && !state.pending) {
     // Shipped and approved, but Powerplay still has the order open: nothing for the factory to do.

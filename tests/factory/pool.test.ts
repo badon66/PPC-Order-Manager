@@ -4,7 +4,7 @@ import { logEntry } from '@/lib/data/logic';
 import { healLedger, rowOfLedger, totalsOf, type LedgerOrder } from '@/lib/finance';
 import { jobCardOf } from '@/lib/factory/board';
 import { balanceTotals, jobMoneyOf } from '@/lib/factory/money';
-import { healPayments, oldKey, poolStateOf, potOf, sharePot } from '@/lib/factory/pool';
+import { healMarks, healPayments, oldKey, poolStateOf, potOf, sharePot } from '@/lib/factory/pool';
 import { blankOrder } from '@/lib/order-utils';
 import type { ChangeLogEntry, Order } from '@/lib/types';
 
@@ -110,4 +110,29 @@ test('what the pot reads of an old order is its date and cost — a customer pri
   const b = poolStateOf([], [], { orders: [old({ invoiceTotal: 99999900, customerPaid: 5000000, teamName: 'Someone Else', note: 'x' })], payments: [pay('p', 10000)] });
   assert.deepEqual([...a.shares], [...b.shares]);
   assert.equal(JSON.stringify([...b.shares, b.payments]).includes('Someone'), false);
+});
+
+test('orders ticked paid by hand are paid first; ticked not paid are passed by; the rest is oldest first', () => {
+  const orders = [
+    { id: 'a', sentToFactoryAt: '2026-01-10', productionStartDate: null, completedAt: null, createdAt: '2026-01-01T00:00:00Z' },
+    { id: 'b', sentToFactoryAt: '2026-02-10', productionStartDate: null, completedAt: null, createdAt: '2026-02-01T00:00:00Z' },
+    { id: 'c', sentToFactoryAt: '2026-03-10', productionStartDate: null, completedAt: null, createdAt: '2026-03-01T00:00:00Z' },
+  ] as Parameters<typeof poolStateOf>[0];
+  const cost = (orderId: string, cents: number, at: string) => ({ id: `h${orderId}`, orderId, action: 'factory_cost' as const, field: 'factoryCost', toValue: String(cents), summary: '', actorEmail: '', actorName: '', at });
+  const history = [cost('a', 100000, '2026-01-11T00:00:00Z'), cost('b', 100000, '2026-02-11T00:00:00Z'), cost('c', 100000, '2026-03-11T00:00:00Z')];
+  const pay = [{ id: 'pay_11111111', cents: 150000, date: '2026-04-01', note: '', createdAt: '', voidedAt: null }];
+
+  // No ticks: oldest first.
+  let s = poolStateOf(orders, history, { orders: [], payments: pay });
+  assert.deepEqual([s.shares.get('a'), s.shares.get('b'), s.shares.get('c')], [100000, 50000, undefined]);
+  // C ticked paid, A ticked not paid: C in full, A nothing, the rest to B.
+  s = poolStateOf(orders, history, { orders: [], payments: pay, marks: { c: { state: 'paid', at: '' }, a: { state: 'unpaid', at: '' } } });
+  assert.deepEqual([s.shares.get('a'), s.shares.get('b'), s.shares.get('c')], [undefined, 50000, 100000]);
+  assert.deepEqual([s.markedPaid, s.short, s.left], [100000, 0, 0]);
+  // Ticked more than was ever entered as sent: still paid (his word), and the gap is reported.
+  s = poolStateOf(orders, history, { orders: [], payments: pay, marks: { a: { state: 'paid', at: '' }, b: { state: 'paid', at: '' } } });
+  assert.deepEqual([s.shares.get('a'), s.shares.get('b'), s.shares.get('c'), s.short], [100000, 100000, undefined, 50000]);
+  // A damaged or foreign mark is ignored; saving an old order keeps the marks.
+  assert.deepEqual(healMarks({ marks: { a: { state: 'maybe' }, 'bad key!': { state: 'paid' }, b: { state: 'paid', at: 'x' } } }), { b: { state: 'paid', at: 'x' } });
+  assert.deepEqual(healLedger({ orders: [], payments: pay, marks: { c: { state: 'paid', at: 't' } } }).marks, { c: { state: 'paid', at: 't' } });
 });

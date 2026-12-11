@@ -104,6 +104,32 @@ export interface FactoryChange {
   orderId: string;
   at: string;
   text: string;
+  /** Put aside by the factory or by Powerplay: off the list, kept in the Archived fold. Never deleted. */
+  archivedAt: string | null;
+  archivedBy: string;
+}
+
+export const FEED_ARCHIVE_ACTIONS = ['factory_feed_archived', 'factory_feed_restored'] as const;
+
+const listLength = (v: string | null | undefined): number | null => {
+  if (!v) return 0;
+  try {
+    const parsed: unknown = JSON.parse(v);
+    return Array.isArray(parsed) ? parsed.length : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Extra jerseys Powerplay keeps: said in full, with the number — the one change that must not be skimmed. */
+function keeperLine(from: string | null | undefined, to: string | null | undefined): string {
+  const was = listLength(from);
+  const now = listLength(to);
+  if (now === null) return 'Jerseys to keep for Powerplay changed — check the sheet';
+  if (now === 0) return 'No extra jerseys to keep for Powerplay on this job any more';
+  const n = `${now} EXTRA jersey${now === 1 ? '' : 's'}`;
+  const before = was !== null && was > 0 && was !== now ? ` (was ${was})` : '';
+  return `Make ${n} for Powerplay and KEEP ${now === 1 ? 'it' : 'them'} at the warehouse${before} — do NOT ship ${now === 1 ? 'it' : 'them'} with the team’s order. Numbers and sizes are on the sheet`;
 }
 
 /** One history entry in the factory's words, or null when it isn't theirs to see. */
@@ -112,6 +138,7 @@ export function describeChange(h: ChangeLogEntry): string | null {
     case 'field_changed': {
       const def = h.field ? FACTORY_FIELDS[h.field as keyof Order] : undefined;
       if (!def) return null;
+      if (h.field === 'keeperJerseys') return keeperLine(h.fromValue, h.toValue);
       if (def.kind === 'list') return `${def.label} changed — check the sheet`;
       if (def.kind === 'flag') return `${def.label} turned ${show('flag', h.toValue)}`;
       return `${def.label}: ${show(def.kind, h.fromValue)} → ${show(def.kind, h.toValue)}`;
@@ -141,7 +168,7 @@ export function describeChange(h: ChangeLogEntry): string | null {
       const to = h.toValue ? Number(h.toValue) : null;
       if (to === null) return null;
       return h.fromValue
-        ? `Powerplay disputed your cost: you entered ${usd(Number(h.fromValue))}, Powerplay set ${usd(to)} USD. Enter your cost again if that is wrong`
+        ? `Powerplay disputed your cost: you entered ${usd(Number(h.fromValue))}, Powerplay set ${usd(to)} USD.${h.reason?.trim() ? ` Why: “${clip(h.reason.trim(), 300)}”.` : ''} Enter your cost again if that is wrong`
         : `Powerplay set the cost for this job: ${usd(to)} USD. Enter your cost if that is wrong`;
     }
     // Powerplay's payments TO THE FACTORY — the factory's own money, the only kind it is told about.
@@ -186,12 +213,21 @@ export function changesFor(
   state: Pick<FactoryState, 'seenAt'>,
 ): Array<FactoryChange & { isNew: boolean }> {
   const since = sentInstant(o, history);
+  // Archive / bring back, latest word wins. Append-only like everything else the factory side does.
+  const archived = new Map<string, { at: string; by: string } | null>();
+  for (const h of [...history].sort((a, b) => a.at.localeCompare(b.at))) {
+    if (h.orderId !== o.id || !h.field) continue;
+    if (h.action === 'factory_feed_archived') archived.set(h.field, { at: h.at, by: h.actorName });
+    else if (h.action === 'factory_feed_restored') archived.set(h.field, null);
+  }
   const out: Array<FactoryChange & { isNew: boolean }> = [];
   for (const h of history) {
     if (h.orderId !== o.id || h.at < since) continue;
     const text = describeChange(h);
     if (text === null) continue;
-    out.push({ id: h.id, orderId: o.id, at: h.at, text, isNew: !state.seenAt || h.at > state.seenAt });
+    const gone = archived.get(h.id) ?? null;
+    // An archived line is dealt with: never "new".
+    out.push({ id: h.id, orderId: o.id, at: h.at, text, isNew: !gone && (!state.seenAt || h.at > state.seenAt), archivedAt: gone?.at ?? null, archivedBy: gone?.by ?? '' });
   }
   return out.sort((a, b) => b.at.localeCompare(a.at));
 }

@@ -1,3 +1,4 @@
+import { FeedArchiveButton } from '@/components/factory/feed-archive';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { loadFactoryJob } from '@/lib/factory/load';
@@ -98,12 +99,28 @@ export default async function FactoryJobPage({ params }: { params: Promise<{ id:
                   <li key={c.id} className={`px-3 py-2 text-sm ${c.isNew ? 'bg-red-500/[0.07]' : ''}`}>
                     <span className="flex items-baseline justify-between gap-2 text-[0.7rem] text-muted">
                       <span>{c.isNew ? <span className="font-bold text-red-300">NEW</span> : 'Seen'}</span>
-                      <LocalTime iso={c.at} />
+                      <span className="flex items-center gap-2"><LocalTime iso={c.at} /><FeedArchiveButton orderId={c.orderId} changeId={c.id} /></span>
                     </span>
                     <span className="block">{c.text}</span>
                   </li>
                 ))}
               </ul>
+            )}
+            {card.archivedChanges.length > 0 && (
+              <details className="border-t border-line/50">
+                <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-muted hover:text-ppc-gold">Archived ({card.archivedChanges.length})</summary>
+                <ul className="divide-y divide-line/50">
+                  {card.archivedChanges.map((c) => (
+                    <li key={c.id} className="flex items-start gap-2 px-3 py-2 text-xs text-muted">
+                      <span className="min-w-0 flex-1">
+                        {c.text}
+                        <span className="block text-[0.7rem]">Archived {c.archivedBy ? `by ${c.archivedBy} · ` : ''}{c.archivedAt && <LocalTime iso={c.archivedAt} />}</span>
+                      </span>
+                      <FeedArchiveButton orderId={c.orderId} changeId={c.id} archived />
+                    </li>
+                  ))}
+                </ul>
+              </details>
             )}
           </section>
 

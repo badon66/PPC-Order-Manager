@@ -69,6 +69,13 @@ otherwise. Rules in `src/lib/data/intake-logic.ts`, the write in
   comments; `publicViewOf` and `factoryViewOf` each add their own via
   `sheetComments(o, audiences)`, and the build-sheet sections show them at the
   top (`SectionComments`). Never fill comments in `buildSheetOf`.
+- **Keepers from the board** (2026-12-11): the quick menu (double-click a
+  card) has a counter per set and a tally (`KeeperPicker`,
+  `setKeeperCounts` — the same `setKeeperCount` rule as the form). The
+  factory's What's new spells it out with the number (`keeperLine` in
+  changes.ts: "Make 2 EXTRA jerseys for Powerplay and KEEP them at the
+  warehouse — do NOT ship…"), a To do line stays on the job while it is
+  being made, and the dashboard row carries a badge.
 - **Custom branding** sits in the Powerplay Branding section: `customBranding`
   (the switch) and `customBrandingItems` — any number of logos, each with a
   name, notes and two files (asset roles `custom_branding_logo` +
@@ -616,6 +623,14 @@ sections (`flex-col lg:flex-row`), never beside them. Check new pages at 390px.
   `setFactoryTracking` supplies it. Shipped still needs Keenan's Approve.
   All of it is append-only history (`final_*` actions) except the photos
   themselves and that one order patch.
+- **A "What's new" line can be archived** (Keenan, 2026-12-11) by the
+  factory or by Keenan, on the dashboard and on the job page
+  (`FeedArchiveButton`, `setFeedArchived`): history entries
+  `factory_feed_archived` / `factory_feed_restored` with `field` = the
+  line's entry id. `changesFor` marks them; the card carries `changes`
+  (live) and `archivedChanges` (the Archived fold: who, when, Bring back).
+  An archived line is never "new". Never deleted. To do lines are NOT
+  archivable — they're worked out from the job.
 - **Reminders ("To do")** are derived from the job (`remindersFor`), never
   stored. An order Powerplay already moved past production counts as
   finished whatever the factory's steps say.
@@ -690,6 +705,21 @@ sections (`flex-col lg:flex-row`), never beside them. Check new pages at 390px.
   cost" (`fillStandardCosts`) is the first pass over the books — only orders
   with no cost at all and every item priced, quiet. The breakdown itself
   never reaches the factory (factory files must not import the check).
+  A dispute takes a "Why" (`ChangeLogEntry.reason`, shown to the factory on
+  the cost box and in What's new). Third choice, KEEP IT HOW IT IS
+  (`POWERPLAY_KEEP`): not a cost — nothing changes and the factory is told
+  nothing; it only clears the flag (`JobMoney.kept`) until the cost changes.
+- **Paid ticks** (Keenan, 2026-12-11). FACTORY side: the Paid button on each
+  line is his own tick (`marks` in the `finance-ledger` row, `PaidMark` in
+  pool.ts, `setFactoryPaidMark`). Ticked paid = paid in full, taken out of
+  the pot first; ticked not paid = the pot passes it by; "auto" removes the
+  tick and the pot decides again. Ticked for more than was entered as sent
+  is allowed and reported (`pool.short`). Selecting lines offers "Tick these
+  paid / not paid" and "I sent money for these…" (records the payment AND
+  ticks them). `healLedger` carries the marks — keep it that way.
+  CUSTOMER side: three boxes per line (Dep / 50% / Final) = the order's
+  `paymentsReceived`, the same ticks as the board's quick menu
+  (`setCustomerPayment`).
 - **Old orders** (`LedgerOrder`) live in `app_settings` row `finance-ledger`
   (`getFinanceLedger` / `saveFinanceLedger`, healed by `healLedger`) — NOT in
   the orders table, so they are never on the board, the queue or the factory's

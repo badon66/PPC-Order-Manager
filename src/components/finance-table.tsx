@@ -3,7 +3,9 @@
 import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { fillStandardCosts, saveFinanceOrder, saveLedgerOrder, setCostFromCheck, setLedgerOrderArchived } from '@/app/finances/actions';
+import { fillStandardCosts, saveFinanceOrder, saveLedgerOrder, setCostFromCheck, setCustomerPayment, setFactoryPaidMark, setLedgerOrderArchived } from '@/app/finances/actions';
+import { SendMoneyForm } from '@/components/factory/send-money';
+import type { PaymentKind } from '@/lib/types';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { centsToInput, usd } from '@/lib/factory/money';
 import { formatShort } from '@/lib/dates';
@@ -89,9 +91,11 @@ function OrderEditor({ r, onDone }: { r: FinanceRow; onDone: () => void }) {
  * only PART of the price, so a cost above it proves nothing — that is
  * "part price", never a flag. A cost below even the priced part is a flag.
  */
-type PriceCheck = 'none' | 'match' | 'part' | 'off';
-function priceCheckOf(s: NonNullable<FinanceRow['standard']>): PriceCheck {
+type PriceCheck = 'none' | 'match' | 'part' | 'off' | 'kept';
+function priceCheckOf(s: NonNullable<FinanceRow['standard']>, kept = false): PriceCheck {
   if (s.diff === null) return 'none';
+  // He looked and kept the factory's number: no flag, whatever the difference.
+  if (kept && !(s.complete && s.diff === 0)) return 'kept';
   if (!s.complete) return s.diff < 0 ? 'off' : 'part';
   return s.diff === 0 ? 'match' : 'off';
 }
@@ -99,10 +103,12 @@ const CHECK_TONE: Record<PriceCheck, string> = {
   none: 'border-line text-muted hover:text-ppc-gold',
   part: 'border-line text-muted hover:text-ppc-gold',
   match: 'border-emerald-500/50 text-emerald-300',
+  kept: 'border-line text-muted hover:text-ppc-gold',
   off: 'border-amber-400/60 text-amber-200',
 };
-function priceCheckLabel(s: NonNullable<FinanceRow['standard']>): string {
-  const state = priceCheckOf(s);
+function priceCheckLabel(s: NonNullable<FinanceRow['standard']>, kept = false): string {
+  const state = priceCheckOf(s, kept);
+  if (state === 'kept') return s.complete && s.diff ? `✓ kept · ${usd(Math.abs(s.diff))} ${s.diff > 0 ? 'over' : 'under'}` : '✓ kept as is';
   if (state === 'none') return s.complete ? `Check price · ${usd(s.cents)}` : 'Check price';
   if (state === 'part') return 'Check price · part only';
   if (state === 'match') return '✓ matches';
@@ -123,12 +129,13 @@ function PriceCheck({ r, onDone }: { r: FinanceRow; onDone: () => void }) {
   // Prefilled only with a WHOLE price: a part price (an item has no rate) is not a number to put on the order.
   const [mine, setMine] = useState(s && s.complete ? centsToInput(s.cents) : '');
   const [error, setError] = useState<string | null>(null);
+  const [why, setWhy] = useState('');
   if (!s) return null;
 
-  const run = (mode: 'dispute' | 'quiet') =>
+  const run = (mode: 'dispute' | 'quiet' | 'keep') =>
     start(async () => {
       setError(null);
-      const res = await setCostFromCheck(r.id, mine, mode);
+      const res = await setCostFromCheck(r.id, mine, mode, why);
       if (!res.ok) return setError(res.error);
       router.refresh();
       onDone();
@@ -194,6 +201,12 @@ function PriceCheck({ r, onDone }: { r: FinanceRow; onDone: () => void }) {
             <div className="mt-3 border-t border-line pt-3">
               <label htmlFor={`mine-${r.id}`} className="text-xs font-medium text-muted">The price it should be · USD</label>
               <input id={`mine-${r.id}`} type="text" inputMode="decimal" value={mine} onChange={(e) => setMine(e.target.value)} className="mt-1 w-full" placeholder="0.00" />
+              {r.factorySaid !== null && (
+                <>
+                  <label htmlFor={`why-${r.id}`} className="mt-2 block text-xs font-medium text-muted">Why (the factory reads this if you dispute)</label>
+                  <textarea id={`why-${r.id}`} value={why} onChange={(e) => setWhy(e.target.value)} maxLength={500} rows={2} className="mt-1 w-full" placeholder="e.g. 22 sublimated jerseys at $25 and 22 pairs of socks at $12.50 is $825" />
+                </>
+              )}
               <div className="mt-2 flex flex-wrap gap-2">
                 {r.factorySaid !== null && (
                   <button type="button" disabled={pending || !mine.trim()} onClick={() => run('dispute')} className="rounded-lg bg-ppc-gold px-3.5 py-2 text-sm font-bold text-black hover:bg-ppc-gold-dim disabled:opacity-50">
@@ -203,10 +216,15 @@ function PriceCheck({ r, onDone }: { r: FinanceRow; onDone: () => void }) {
                 <button type="button" disabled={pending || !mine.trim()} onClick={() => run('quiet')} className={`rounded-lg px-3.5 py-2 text-sm font-bold disabled:opacity-50 ${r.factorySaid !== null ? 'border border-line hover:border-ppc-gold/60 hover:text-ppc-gold' : 'bg-ppc-gold text-black hover:bg-ppc-gold-dim'}`}>
                   {r.factorySaid !== null ? 'Set it without telling the factory' : 'Set this price'}
                 </button>
+                {r.factoryCost !== null && (
+                  <button type="button" disabled={pending || r.kept} onClick={() => run('keep')} className="rounded-lg border border-line px-3.5 py-2 text-sm font-bold hover:border-ppc-gold/60 hover:text-ppc-gold disabled:opacity-50">
+                    {r.kept ? 'Kept as it is ✓' : 'Keep it how it is'}
+                  </button>
+                )}
               </div>
               <p className="mt-2 text-xs text-muted">
                 {r.factorySaid !== null
-                  ? 'Dispute: the factory sees both numbers on its dashboard and can enter its cost again. Without telling: the number just changes. What the factory entered is kept on record either way.'
+                  ? 'Dispute: the factory sees both numbers and your reason on its dashboard and can enter its cost again. Without telling: the number just changes. Keep it how it is: nothing changes and the flag on this line goes away. What the factory entered is kept on record either way.'
                   : 'The factory has not entered a cost here. It will see this number and can enter its own later, which you would then see as a difference.'}
               </p>
             </div>
@@ -251,6 +269,66 @@ export function FillStandardPrices({ count }: { count: number }) {
         </ConfirmDialog>
       )}
     </>
+  );
+}
+
+/** How the pot knows a line (lib/factory/pool.ts): the order id, or `old:<id>` for an old order. */
+const markKeyOf = (r: FinanceRow) => (r.kind === 'ledger' ? `old:${r.id}` : r.id);
+
+/**
+ * The factory "paid" tick on a line. Lit = this order counts as paid to the
+ * factory. One click flips what the line shows and makes it HIS answer —
+ * the money entered then works around it. "auto" hands it back.
+ */
+function FactoryPaidTick({ r }: { r: FinanceRow }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const showsPaid = r.paidMark === 'paid' || (r.paidMark === null && r.factoryCost !== null && r.factoryOwed <= 0);
+  const set = (state: 'paid' | 'unpaid' | null) =>
+    start(async () => {
+      await setFactoryPaidMark([markKeyOf(r)], state);
+      router.refresh();
+    });
+  return (
+    <div className="mt-1 flex items-center justify-end gap-1.5">
+      {r.paidMark !== null && (
+        <button type="button" disabled={pending} onClick={() => set(null)} title="Let the money you entered decide again" className="text-[0.65rem] font-semibold text-muted underline hover:text-ppc-gold">auto</button>
+      )}
+      <button
+        type="button" disabled={pending} aria-pressed={showsPaid} onClick={() => set(showsPaid ? 'unpaid' : 'paid')}
+        title={showsPaid ? 'Click to mark this order NOT paid to the factory' : 'Click to mark this order paid to the factory'}
+        className={`whitespace-nowrap rounded border px-1.5 py-0.5 text-[0.7rem] font-bold disabled:opacity-50 ${showsPaid ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200' : 'border-line text-muted hover:border-ppc-gold/60 hover:text-ppc-gold'}`}
+      >
+        {showsPaid ? '✓ Paid' : 'Paid?'}
+      </button>
+    </div>
+  );
+}
+
+const PAY_BOXES: Array<{ kind: PaymentKind; key: 'initialDeposit' | 'productionDeposit' | 'finalPayment'; label: string; title: string }> = [
+  { kind: 'initial_deposit', key: 'initialDeposit', label: 'Dep', title: 'Initial deposit' },
+  { kind: 'production_deposit', key: 'productionDeposit', label: '50%', title: 'Pre-production deposit (50%)' },
+  { kind: 'final_payment', key: 'finalPayment', label: 'Final', title: 'Final payment' },
+];
+
+/** The customer's three payments: lit = received. Click one on or off. The same ticks the board's quick menu has. */
+function CustomerPayBoxes({ r }: { r: FinanceRow }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  if (!r.payments) return null;
+  const p = r.payments;
+  return (
+    <div className="mt-1 flex justify-end gap-1" role="group" aria-label="Payments received from the customer">
+      {PAY_BOXES.map((b) => (
+        <button
+          key={b.kind} type="button" disabled={pending} aria-pressed={p[b.key]} title={`${b.title}: ${p[b.key] ? 'received — click to turn off' : 'not received — click to turn on'}`}
+          onClick={() => start(async () => { await setCustomerPayment(r.id, b.kind, !p[b.key]); router.refresh(); })}
+          className={`rounded border px-1.5 py-0.5 text-[0.65rem] font-bold disabled:opacity-50 ${p[b.key] ? 'border-sky-400 bg-sky-500/25 text-sky-100' : 'border-line text-muted hover:border-sky-400/60'}`}
+        >
+          {b.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -389,8 +467,20 @@ export function ArchivedOldOrders({ orders }: { orders: LedgerOrder[] }) {
 }
 
 /** The bar that adds up whatever is ticked. */
-function SelectionBar({ rows, onClear }: { rows: FinanceRow[]; onClear: () => void }) {
+function SelectionBar({ rows, onClear, today }: { rows: FinanceRow[]; onClear: () => void; today: string }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [paying, setPaying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const t = totalsOf(rows);
+  const keys = rows.map(markKeyOf);
+  const mark = (state: 'paid' | 'unpaid') =>
+    start(async () => {
+      setError(null);
+      const r = await setFactoryPaidMark(keys, state);
+      if (!r.ok) return setError(r.error);
+      router.refresh();
+    });
   const cell = (label: string, value: string, tone = '') => (
     <div className="min-w-0">
       <p className="text-[0.65rem] font-bold uppercase tracking-wide text-muted">{label}</p>
@@ -424,6 +514,21 @@ function SelectionBar({ rows, onClear }: { rows: FinanceRow[]; onClear: () => vo
         {t.profitOrders > 0 && t.profitOrders < rows.length ? `Profit covers ${t.profitOrders} of the ${rows.length}. ` : ''}
         Shift-click a box to select everything in between.
       </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2">
+        <span className="text-xs font-bold uppercase tracking-wide text-amber-300">Factory</span>
+        <button type="button" disabled={pending} onClick={() => mark('paid')} className="rounded-lg bg-ppc-gold px-3 py-1.5 text-xs font-bold text-black hover:bg-ppc-gold-dim disabled:opacity-50">Tick these paid</button>
+        <button type="button" disabled={pending} onClick={() => mark('unpaid')} className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold hover:border-ppc-gold/60 hover:text-ppc-gold disabled:opacity-50">Tick these not paid</button>
+        <button type="button" onClick={() => setPaying(!paying)} aria-expanded={paying} className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold hover:border-ppc-gold/60 hover:text-ppc-gold">
+          {paying ? 'Close' : 'I sent money for these…'}
+        </button>
+        {error && <span className="text-xs font-semibold text-red-300">{error}</span>}
+      </div>
+      {paying && (
+        <div className="mt-2">
+          <SendMoneyForm key={keys.join('|')} today={today} paidKeys={keys} suggested={t.factoryOwed > 0 ? centsToInput(t.factoryOwed) : ''} idPrefix="sel" onSent={() => setPaying(false)} />
+          <p className="mt-1 text-xs text-muted">Records the amount you sent and ticks the selected orders paid. The amount is yours to change: it doesn&apos;t have to match.</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -505,7 +610,8 @@ export function FinanceTable({ rows, ledger, hasRate, today }: { rows: FinanceRo
                 <td className="border-l border-line/50 px-3 py-2.5 text-right tabular-nums">{r.invoice === null ? <span className="font-semibold text-amber-200">No price</span> : <span className="font-semibold">{cad(r.invoice)}</span>}</td>
                 <td className="px-3 py-2.5 text-right tabular-nums">
                   {r.customerPaid === null ? <span className="text-amber-200">Not entered</span> : cad(r.customerPaid)}
-                  {r.paidSource !== 'typed' && r.paidHint && <div className="text-[0.7rem] text-muted">{r.paidSource === 'ticks' ? 'from your ticks' : r.paidHint}</div>}
+                  {r.paidSource === 'ticks' && <div className="text-[0.7rem] text-muted">final payment ticked</div>}
+                  <CustomerPayBoxes r={r} />
                 </td>
                 <td className={`px-3 py-2.5 text-right tabular-nums ${r.customerOwes ? 'font-bold text-sky-300' : ''}`}>
                   {r.customerOwes === null ? dash : r.customerOwes === 0 ? <span className="text-emerald-300">Paid ✓</span> : cad(r.customerOwes)}
@@ -519,15 +625,19 @@ export function FinanceTable({ rows, ledger, hasRate, today }: { rows: FinanceRo
                   {r.standard && r.standard.lines.length > 0 && (
                     <button
                       type="button" onClick={() => { setChecking(checking === key ? null : key); setEditing(null); }} aria-expanded={checking === key}
-                      className={`ml-auto mt-1 block whitespace-nowrap rounded border px-1.5 py-0.5 text-[0.7rem] font-semibold ${CHECK_TONE[priceCheckOf(r.standard)]}`}
+                      className={`ml-auto mt-1 block whitespace-nowrap rounded border px-1.5 py-0.5 text-[0.7rem] font-semibold ${CHECK_TONE[priceCheckOf(r.standard, r.kept)]}`}
                     >
-                      {priceCheckLabel(r.standard)}
+                      {priceCheckLabel(r.standard, r.kept)}
                     </button>
                   )}
                 </td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{r.factoryPaid ? usd(r.factoryPaid) : dash}</td>
+                <td className="px-3 py-2.5 text-right tabular-nums">
+                  {r.factoryPaid ? usd(r.factoryPaid) : dash}
+                  <FactoryPaidTick r={r} />
+                  {r.paidMark !== null && <div className="text-[0.65rem] text-muted">ticked by you</div>}
+                </td>
                 <td className={`px-3 py-2.5 text-right tabular-nums ${r.factoryOwed > 0 ? 'font-bold text-amber-300' : ''}`}>
-                  {r.factoryCost === null && r.factoryPaid === 0 ? dash : r.factoryOwed < 0 ? <span className="text-emerald-300">{usd(-r.factoryOwed)} ahead</span> : r.factoryOwed === 0 ? <span className="text-emerald-300">Paid ✓</span> : usd(r.factoryOwed)}
+                  {r.factoryCost === null && r.factoryPaid === 0 ? (r.paidMark === 'paid' ? <span className="text-emerald-300">Paid ✓</span> : dash) : r.factoryOwed < 0 ? <span className="text-emerald-300">{usd(-r.factoryOwed)} ahead</span> : r.factoryOwed === 0 ? <span className="text-emerald-300">Paid ✓</span> : usd(r.factoryOwed)}
                   {r.kind === 'order' && r.factoryOwed > 0 && r.factoryDueNow !== r.factoryOwed && <div className="text-[0.7rem] font-normal text-muted">{usd(r.factoryDueNow)} due now</div>}
                 </td>
                 <td className={`border-l border-line/50 px-3 py-2.5 text-right tabular-nums ${r.profit !== null && r.profit < 0 ? 'text-red-300' : ''}`}>
@@ -558,7 +668,7 @@ export function FinanceTable({ rows, ledger, hasRate, today }: { rows: FinanceRo
         </tbody>
       </table>
     </div>
-    {selected.length > 0 && <SelectionBar rows={selected} onClear={() => { setPicked(new Set()); setLast(null); }} />}
+    {selected.length > 0 && <SelectionBar rows={selected} today={today} onClear={() => { setPicked(new Set()); setLast(null); }} />}
     </div>
   );
 }

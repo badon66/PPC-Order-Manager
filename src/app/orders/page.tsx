@@ -137,6 +137,7 @@ function quickEditOf(o: Order): QuickEditOrder {
     paymentsReceived: o.paymentsReceived,
     archivedAt: o.archivedAt,
     contactEmail: o.contactEmail,
+    keeperCounts: o.sets.map((_, i) => (o.keeperJerseys ?? []).filter((k) => k.setIndex === i).length),
   };
 }
 

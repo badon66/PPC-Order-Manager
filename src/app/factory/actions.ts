@@ -17,6 +17,7 @@ import { notifyKeenanFinalPhotos, sendFinalPhotosToCustomer } from '@/lib/final-
 import { STORED_FILE } from '@/lib/data/submission-logic';
 import { today } from '@/lib/dates';
 import { NOTE_MAX_PER_SHEET, cleanNoteInput, type PageNote } from '@/lib/page-notes';
+import { FEED_ACTIONS, changesFor } from '@/lib/factory/changes';
 import { notifyNewNote } from '@/lib/note-notify';
 
 /**
@@ -374,5 +375,34 @@ export async function setFactoryTracking(orderId: string, trackingRaw: string): 
   await repo.appendLog([logEntry({ orderId: order.id, action: 'final_tracking_later', toValue: '', summary: `Factory gave the tracking number: ${tracking}`, actorEmail: '', actorName: actor.name })]);
   await notifyFactoryMove(order.id, order.teamName, `${actor.name} added the tracking number: ${tracking}`, state.pending?.step === 'shipped');
   for (const path of [`/factory/jobs/${order.id}`, '/factory', `/orders/${order.id}`, '/orders']) revalidatePath(path);
+  return { ok: true };
+}
+
+/**
+ * Put a "What's new" line aside, or bring it back. Either side can: the
+ * factory once it has dealt with it, Keenan to clear one that no longer
+ * matters. Nothing is deleted — the line moves to the Archived fold with who
+ * and when. `changeId` must be a line this job's feed actually shows.
+ */
+export async function setFeedArchived(orderId: string, changeId: string, archived: boolean): Promise<Result> {
+  const actor = await requireFactory();
+  const order = await jobFor(orderId);
+  if (!order) return { ok: false, error: NOT_A_JOB };
+  const history = await repo.historyByActions([order.id], [...FACTORY_ACTIONS, ...FEED_ACTIONS]);
+  const line = changesFor(order, history, factoryStateOf(history)).find((c) => c.id === String(changeId ?? ''));
+  if (!line) return { ok: false, error: 'That line is not on this job any more. Reload the page.' };
+  if (Boolean(line.archivedAt) === Boolean(archived)) return { ok: true };
+  await repo.appendLog([
+    logEntry({
+      orderId: order.id,
+      action: archived ? 'factory_feed_archived' : 'factory_feed_restored',
+      field: line.id,
+      summary: `${archived ? 'Archived' : 'Brought back'} a What's new line: ${line.text.slice(0, 120)}`,
+      actorEmail: '',
+      actorName: actor.isAdmin ? 'Powerplay' : actor.name,
+    }),
+  ]);
+  revalidatePath('/factory');
+  revalidatePath(`/factory/jobs/${order.id}`);
   return { ok: true };
 }

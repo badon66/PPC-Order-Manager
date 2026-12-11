@@ -2,7 +2,7 @@ import { STATUS_META } from './constants';
 import { paymentLabel, paymentsOn } from './payments';
 import { orderValueOf } from './pricing';
 import { expectedCostOf, parseMoney, type ExpectedLine, type JobMoney } from './factory/money';
-import { healPayments, orderDay, type PoolPayment } from './factory/pool';
+import { healMarks, healPayments, type PaidMark, type PaidMarks, orderDay, type PoolPayment } from './factory/pool';
 
 export { orderDay };
 import type { FactoryRates, Order } from './types';
@@ -45,6 +45,8 @@ export interface FinanceLedger {
   orders: LedgerOrder[];
   /** Every payment sent to the factory — one pot, laid against the jobs oldest first (lib/factory/pool.ts). */
   payments: PoolPayment[];
+  /** Orders ticked paid / not paid to the factory by hand (pool.ts). */
+  marks: PaidMarks;
 }
 
 const cents = (v: unknown): number => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 100_000_000 ? v : 0);
@@ -56,9 +58,11 @@ export function healLedger(raw: unknown): FinanceLedger {
   const list = (raw as { orders?: unknown } | null)?.orders;
   // The payments ride in the same stored row: healed here too, so saving an old order can never drop them.
   const payments = healPayments(raw);
-  if (!Array.isArray(list)) return { orders: [], payments };
+  const marks = healMarks(raw);
+  if (!Array.isArray(list)) return { orders: [], payments, marks };
   return {
     payments,
+    marks,
     orders: list
       .filter((o): o is Record<string, unknown> => Boolean(o) && typeof o === 'object' && typeof (o as { id?: unknown }).id === 'string')
       .map((o) => ({
@@ -147,6 +151,12 @@ export interface FinanceRow {
   factorySaid: number | null;
   /** Powerplay's cost stands as a dispute the factory hasn't answered. */
   disputed: boolean;
+  /** Keenan checked the price and kept the cost as it stands. */
+  kept: boolean;
+  /** Ticked paid / not paid to the factory by hand; null = the money entered decides. */
+  paidMark: PaidMark | null;
+  /** The three customer payments, as ticked (or worked out, until he ticks). null for an old order. */
+  payments: { initialDeposit: boolean; productionDeposit: boolean; finalPayment: boolean } | null;
 }
 
 export interface StandardPrice {
@@ -174,7 +184,8 @@ export function profitCents(invoice: number | null, factoryTotalUsd: number | nu
   return invoice - Math.round(factoryTotalUsd * usdToCad);
 }
 
-export function rowOfOrder(o: Order, money: JobMoney, usdToCad: number | null, rates?: FactoryRates): FinanceRow {
+/* `kept`: Keenan checked the price and kept the factory's cost as it stands. */
+export function rowOfOrder(o: Order, money: JobMoney, usdToCad: number | null, rates?: FactoryRates, paidMark: PaidMark | null = null): FinanceRow {
   const value = orderValueOf(o);
   const invoice = value === null ? null : toCents(value);
   const state = paymentsOn(o);
@@ -211,11 +222,14 @@ export function rowOfOrder(o: Order, money: JobMoney, usdToCad: number | null, r
     costFrom: money.costFrom,
     factorySaid: money.factorySaid,
     disputed: money.disputed,
+    kept: money.kept,
+    paidMark,
+    payments: { initialDeposit: state.initialDeposit, productionDeposit: state.productionDeposit, finalPayment: state.finalPayment },
   };
 }
 
 /** `potShare`: what the pot of factory payments puts on this old order (pool.ts). */
-export function rowOfLedger(l: LedgerOrder, usdToCad: number | null, potShare = 0): FinanceRow {
+export function rowOfLedger(l: LedgerOrder, usdToCad: number | null, potShare = 0, paidMark: PaidMark | null = null): FinanceRow {
   const paid = l.factoryPaid + Math.max(0, potShare);
   const owed = l.factoryCost - paid;
   return {
@@ -242,6 +256,9 @@ export function rowOfLedger(l: LedgerOrder, usdToCad: number | null, potShare = 
     costFrom: l.factoryCost > 0 ? 'powerplay' : null,
     factorySaid: null,
     disputed: false,
+    kept: false,
+    paidMark,
+    payments: null,
   };
 }
 

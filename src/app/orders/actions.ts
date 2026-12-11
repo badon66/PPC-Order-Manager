@@ -7,7 +7,8 @@ import { currentActor, requireRole } from '@/lib/auth';
 import { isCalendarDate } from '@/lib/dates';
 import { ORDER_STATUSES } from '@/lib/types';
 import type { Order, OrderAsset, OrderStatus, RosterEntry, ViewableAsset } from '@/lib/types';
-import { setsForMode } from '@/lib/order-utils';
+import { newId, setsForMode } from '@/lib/order-utils';
+import { MAX_KEEPERS_PER_SET, commonJerseySize, keepersOfSet, setKeeperCount, takenNumbers } from '@/lib/keepers';
 import { resolveFileUrl } from '@/lib/storage';
 import { buildImport, toRosterEntries } from '@/lib/roster-import/build';
 import { importContextOf } from '@/lib/roster-import/analyze';
@@ -507,4 +508,39 @@ export async function deleteOrder(orderId: string) {
   const actor = await currentActor();
   await repo.softDeleteOrder(orderId, actor);
   revalidatePath('/orders');
+}
+
+/**
+ * "Extra jerseys to keep for Powerplay", from the board's quick menu: how
+ * many copies of each set (home, away, …) the factory makes and HOLDS for
+ * Powerplay. `counts[i]` is set i's. Same rule as the order form
+ * (`setKeeperCount`): new ones get a free number and the roster's common
+ * size, fewer drops from the end, the rest are left exactly as they are.
+ * Saved through `updateOrder`, so it is logged and the factory's "What's
+ * new" says so in full. Never on the customer's sheet, never priced.
+ */
+export async function setKeeperCounts(orderId: string, counts: number[]): Promise<SaveResult> {
+  await requireRole('staff');
+  const actor = await currentActor();
+  const bundle = await repo.getOrder(String(orderId ?? ''));
+  if (!bundle || bundle.order.deletedAt) return { ok: false, error: 'That order was not found. Reload the page.' };
+  const { order, roster } = bundle;
+  if (!Array.isArray(counts) || counts.length !== order.sets.length) return { ok: false, error: 'The order changed. Reload the page and try again.' };
+  let keepers = order.keeperJerseys ?? [];
+  const before = JSON.stringify(keepers);
+  const size = commonJerseySize(roster);
+  for (let i = 0; i < order.sets.length; i++) {
+    const wanted = Number(counts[i]);
+    if (!Number.isInteger(wanted) || wanted < 0 || wanted > MAX_KEEPERS_PER_SET) return { ok: false, error: `Each set takes 0 to ${MAX_KEEPERS_PER_SET} extra jerseys.` };
+    if (keepersOfSet(keepers, i).length === wanted) continue;
+    keepers = setKeeperCount(keepers, i, wanted, { taken: takenNumbers(roster, order.extraJerseyDetails ?? [], keepers), size, newId });
+  }
+  if (JSON.stringify(keepers) === before) return { ok: true };
+  try {
+    await repo.updateOrder(order.id, { keeperJerseys: keepers }, actor);
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+  for (const path of ['/orders', `/orders/${order.id}`, '/factory', `/factory/jobs/${order.id}`]) revalidatePath(path);
+  return { ok: true };
 }

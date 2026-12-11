@@ -1,3 +1,4 @@
+import { FeedArchiveButton } from '@/components/factory/feed-archive';
 import Link from 'next/link';
 import { loadFactoryBoard } from '@/lib/factory/load';
 import { allReminders, type FactoryJobCard, type ReminderTone } from '@/lib/factory/board';
@@ -101,7 +102,11 @@ function JobsTable({ cards, today }: { cards: FactoryJobCard[]; today: string })
                   <span className="font-semibold">{c.jerseys}</span> <span className="text-muted">jerseys</span>
                   {c.sockPairs > 0 && <> · <span className="font-semibold">{c.sockPairs}</span> <span className="text-muted">socks</span></>}
                   {c.pantShells > 0 && <> · <span className="font-semibold">{c.pantShells}</span> <span className="text-muted">shells</span></>}
-                  {c.keepers > 0 && <div className="text-xs text-amber-300">+ {c.keepers} to keep for Powerplay</div>}
+                  {c.keepers > 0 && (
+                    <div className="mt-1 inline-block rounded border border-amber-400/70 bg-amber-400/10 px-1.5 py-0.5 text-xs font-bold text-amber-200">
+                      + {c.keepers} EXTRA to keep at the warehouse for Powerplay
+                    </div>
+                  )}
                 </td>
                 <td className="px-3 py-2.5"><StepCell card={c} /></td>
                 <td className="px-3 py-2.5"><DateCell date={c.neededBy} today={today} done={finished} /></td>
@@ -152,6 +157,10 @@ export default async function FactoryDashboard() {
     .sort((a, b) => b.at.localeCompare(a.at))
     .slice(0, 40);
   const unread = feed.filter((f) => f.isNew).length;
+  const archivedFeed = cards
+    .flatMap((c) => c.archivedChanges.map((ch) => ({ ...ch, teamName: c.teamName })))
+    .sort((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? ''))
+    .slice(0, 60);
   // Reminders arrive most urgent first; grouped by job in that order, each job taking its most urgent tone.
   const todoJobs: Array<{ orderId: string; teamName: string; tone: ReminderTone; lines: typeof reminders }> = [];
   for (const r of reminders) {
@@ -298,8 +307,8 @@ export default async function FactoryDashboard() {
               ) : (
                 <ul className="max-h-[30rem] divide-y divide-line/50 overflow-y-auto">
                   {feed.map((f) => (
-                    <li key={f.id}>
-                      <Link href={`/factory/jobs/${f.orderId}`} className="block px-3 py-2 text-sm hover:bg-surface-2/60">
+                    <li key={f.id} className="flex items-start gap-1 pr-2">
+                      <Link href={`/factory/jobs/${f.orderId}`} className="block min-w-0 flex-1 px-3 py-2 text-sm hover:bg-surface-2/60">
                         <span className="flex items-baseline justify-between gap-2">
                           <span className="font-bold">
                             {f.isNew && <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-red-500" aria-label="new" />}
@@ -309,9 +318,26 @@ export default async function FactoryDashboard() {
                         </span>
                         <span className={`block text-xs ${f.isNew ? 'text-foreground' : 'text-muted'}`}>{f.text}</span>
                       </Link>
+                      <span className="pt-2"><FeedArchiveButton orderId={f.orderId} changeId={f.id} /></span>
                     </li>
                   ))}
                 </ul>
+              )}
+              {archivedFeed.length > 0 && (
+                <details className="border-t border-line/50">
+                  <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-muted hover:text-ppc-gold">Archived ({archivedFeed.length})</summary>
+                  <ul className="max-h-72 divide-y divide-line/50 overflow-y-auto">
+                    {archivedFeed.map((f) => (
+                      <li key={f.id} className="flex items-start gap-2 px-3 py-2 text-xs text-muted">
+                        <span className="min-w-0 flex-1">
+                          <span className="font-semibold">{f.teamName}</span> · {f.text}
+                          <span className="block text-[0.7rem]">Archived {f.archivedBy ? `by ${f.archivedBy} · ` : ''}{f.archivedAt && <LocalTime iso={f.archivedAt} />}</span>
+                        </span>
+                        <FeedArchiveButton orderId={f.orderId} changeId={f.id} archived />
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               )}
             </section>
           </div>

@@ -9,7 +9,7 @@ import { formatCad, listPrice } from '@/lib/pricing';
 import { paymentsOn } from '@/lib/payments';
 import { dueUpdates } from '@/lib/data/customer-updates-logic';
 import { upsTrackingUrl } from '@/lib/data/update-mail';
-import { deleteOrder, saveOrder, setOrderArchived } from '@/app/orders/actions';
+import { deleteOrder, saveOrder, setKeeperCounts, setOrderArchived } from '@/app/orders/actions';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { cleanMoneyText } from '@/components/order-form/fields';
 import { markUpdateSentAction } from '@/app/orders/mark-sent-action';
@@ -44,7 +44,60 @@ export type QuickEditOrder = Pick<
   | 'stitchedSublimatedLogos' | 'shoulderCut' | 'hasCaptainPatches' | 'captainCQuantity' | 'captainAQuantity'
   | 'captainAwayCQuantity' | 'captainAwayAQuantity'
   | 'multiPanelSocks' | 'customerEmails' | 'paymentsReceived' | 'contactEmail' | 'archivedAt'
->;
+> & {
+  /** How many jerseys Powerplay keeps of each set, in set order (the list itself stays on the server). */
+  keeperCounts: number[];
+};
+
+/**
+ * Extra jerseys for Powerplay to keep — one counter per set (Home, Away, …)
+ * and a tally. Saved on its own button, so it's a deliberate act: the
+ * factory is told the moment it's saved.
+ */
+function KeeperPicker({ order }: { order: QuickEditOrder }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const saved = order.sets.map((_, i) => order.keeperCounts[i] ?? 0);
+  const [counts, setCounts] = useState<number[]>(saved);
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const total = counts.reduce((n, c) => n + c, 0);
+  const changed = counts.some((c, i) => c !== saved[i]);
+  const bump = (i: number, by: number) => {
+    setMsg(null);
+    setCounts((list) => list.map((c, j) => (j === i ? Math.max(0, Math.min(10, c + by)) : c)));
+  };
+  const save = () =>
+    start(async () => {
+      const r = await setKeeperCounts(order.id, counts);
+      if (!r.ok) return setMsg({ text: r.error, ok: false });
+      setMsg({ text: total > 0 ? 'Saved. The factory has been told to make and keep them.' : 'Saved. No extras on this order.', ok: true });
+      router.refresh();
+    });
+  return (
+    <div className="mt-4 rounded-lg border border-amber-400/40 bg-amber-400/5 p-3" data-testid="quick-keepers">
+      <div className="text-xs font-bold uppercase tracking-wide text-amber-300">Extra jerseys to keep for Powerplay</div>
+      <p className="mt-0.5 text-xs text-muted">Made with the run and held at the factory. Only you and the factory see these, never the customer.</p>
+      <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-2">
+        {order.sets.map((s, i) => (
+          <div key={i} className="flex items-center gap-2">
+            <span className="text-sm font-semibold">{order.sets.length > 1 ? s.label.replace(/ Set$/i, '') : 'Jersey'}</span>
+            <button type="button" aria-label={`One fewer ${s.label}`} disabled={pending || counts[i] === 0} onClick={() => bump(i, -1)} className="h-8 w-8 rounded-lg border border-line text-lg font-bold leading-none hover:border-ppc-gold/60 disabled:opacity-30">−</button>
+            <span className="w-5 text-center text-base font-bold tabular-nums" data-testid={`quick-keeper-count-${i}`}>{counts[i]}</span>
+            <button type="button" aria-label={`One more ${s.label}`} disabled={pending || counts[i] >= 10} onClick={() => bump(i, 1)} className="h-8 w-8 rounded-lg border border-line text-lg font-bold leading-none hover:border-ppc-gold/60 disabled:opacity-30">+</button>
+          </div>
+        ))}
+        <span className="text-sm text-muted">Total: <span className="font-bold text-amber-200">{total}</span> extra</span>
+        {changed && (
+          <button type="button" disabled={pending} onClick={save} className="rounded-lg bg-ppc-gold px-3 py-1.5 text-sm font-bold text-black hover:bg-ppc-gold-dim disabled:opacity-50">
+            {pending ? 'Saving…' : 'Save extras'}
+          </button>
+        )}
+      </div>
+      {msg && <p className={`mt-1.5 text-xs font-semibold ${msg.ok ? 'text-emerald-300' : 'text-red-300'}`}>{msg.text}</p>}
+      {total > 0 && <p className="mt-1.5 text-xs text-muted">Each gets a free number and the team&apos;s most common size. Change either under Edit everything.</p>}
+    </div>
+  );
+}
 
 export function OrderQuickEdit({ order, onClose }: { order: QuickEditOrder; onClose: () => void }) {
   const router = useRouter();
@@ -409,6 +462,8 @@ export function OrderQuickEdit({ order, onClose }: { order: QuickEditOrder; onCl
             ))}
           </dl>
         </div>
+
+        <KeeperPicker key={order.keeperCounts.join(',')} order={order} />
 
         {error && <p className="mt-3 text-sm font-semibold text-red-300">{error}</p>}
 

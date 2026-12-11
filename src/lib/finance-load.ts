@@ -31,8 +31,8 @@ export async function loadFinances(): Promise<{ rows: FinanceRow[]; ledger: Fina
   // Every payment to the factory is one pot, laid against all of these oldest first.
   const pool = poolStateOf(orders, history, rawLedger);
   const rows = [
-    ...orders.map((o) => rowOfOrder(o, jobCardOf(o, rosters[o.id] ?? [], history, pool.shares.get(o.id) ?? 0).money, settings.usdToCad, settings.factoryRates)),
-    ...ledger.orders.filter((l) => !l.archivedAt).map((l) => rowOfLedger(l, settings.usdToCad, pool.shares.get(oldKey(l.id)) ?? 0)),
+    ...orders.map((o) => rowOfOrder(o, jobCardOf(o, rosters[o.id] ?? [], history, pool.shares.get(o.id) ?? 0).money, settings.usdToCad, settings.factoryRates, pool.marks.get(o.id) ?? null)),
+    ...ledger.orders.filter((l) => !l.archivedAt).map((l) => rowOfLedger(l, settings.usdToCad, pool.shares.get(oldKey(l.id)) ?? 0, pool.marks.get(oldKey(l.id)) ?? null)),
   ];
   return { rows, ledger, settings, pool };
 }

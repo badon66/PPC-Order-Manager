@@ -47,6 +47,8 @@ export const isGated = (s: FactoryStep) => GATED_STEPS.includes(s);
 export const FACTORY_ACTIONS = [
   'factory_step', 'factory_step_requested', 'factory_step_approved', 'factory_step_declined',
   'factory_finish_date', 'factory_seen', 'factory_ack',
+  // A "What's new" line archived or brought back (lib/factory/changes.ts).
+  'factory_feed_archived', 'factory_feed_restored',
   // The money between Powerplay and the factory rides in the same history (lib/factory/money.ts).
   ...MONEY_ACTIONS,
   // So do the finished photos and the customer's answer to them (lib/final-photos.ts).

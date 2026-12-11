@@ -93,8 +93,11 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
           <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-ppc-gold">I sent the factory money</h2>
           <SendMoneyForm today={now} />
           <p className="mt-2 text-xs text-muted">
-            Not tied to an order. Everything you enter goes into one pot that pays your <span className="font-semibold text-foreground">oldest order first</span>, in full, then the next —
-            worked out again whenever a cost is added or changed. Nothing counts as paid until it&apos;s entered here.
+            Enter what you sent, then tick the orders it paid for on the list (the green <span className="font-semibold text-foreground">Paid</span> button on each line, or select
+            several and use the bar at the bottom). Orders you tick are paid first; whatever is left pays your <span className="font-semibold text-foreground">oldest unticked order first</span>.
+            Click a Paid button off and that order is not paid, whatever you&apos;ve sent.
+            {pool.markedPaid > 0 && <span className="font-semibold text-foreground"> Ticked paid by you: {usd(pool.markedPaid)} USD of the {usd(pool.pot)} entered.</span>}
+            {pool.short > 0 && <span className="font-semibold text-amber-200"> You&apos;ve ticked {usd(pool.short)} USD more as paid than you&apos;ve entered as sent — enter the missing payments so the books match.</span>}
             {pool.left > 0 && <span className="font-semibold text-emerald-300"> {usd(pool.left)} USD is paid ahead (more sent than the costs on record).</span>}
           </p>
         </div>

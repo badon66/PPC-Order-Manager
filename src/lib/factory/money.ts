@@ -34,7 +34,15 @@ import { setBuilds } from '@/lib/order-utils';
  */
 export const POWERPLAY_COST = 'powerplay';
 export const POWERPLAY_DISPUTE = 'powerplay:dispute';
-export const isPowerplayCost = (field: string | null | undefined) => field === POWERPLAY_COST || field === POWERPLAY_DISPUTE;
+/**
+ * "Keep it how it is": Keenan looked at the price check and accepted the cost
+ * as it stands. NOT a cost — the number, who set it and any dispute are left
+ * exactly as they were; it only stops the line being flagged. It holds for
+ * that number only: any later change to the cost undoes it.
+ */
+export const POWERPLAY_KEEP = 'powerplay:keep';
+export const DISPUTE_REASON_MAX = 500;
+export const isPowerplayCost = (field: string | null | undefined) => field === POWERPLAY_COST || field === POWERPLAY_DISPUTE || field === POWERPLAY_KEEP;
 
 export const MONEY_ACTIONS = ['factory_cost', 'factory_shipping', 'factory_payment', 'factory_payment_void'] as const;
 
@@ -99,6 +107,10 @@ export interface JobMoney {
   factorySaidAt: string | null;
   /** The cost in force is Powerplay's, set as a dispute of the factory's number, and the factory hasn't answered. */
   disputed: boolean;
+  /** Keenan's "why", when the dispute came with one. '' otherwise. */
+  disputeReason: string;
+  /** Keenan checked the price and kept the cost as it stands (cleared by any later change). */
+  kept: boolean;
   payments: JobPayment[];
 }
 
@@ -121,16 +133,23 @@ export function jobMoneyOf(history: ChangeLogEntry[], finished: boolean, potShar
   let factorySaid: number | null = null;
   let factorySaidAt: string | null = null;
   let disputed = false;
+  let disputeReason = '';
+  let kept = false;
   const voided = new Set<string>();
   const payments: JobPayment[] = [];
   for (const h of [...history].sort(byTime)) {
-    if (h.action === 'factory_cost') {
+    if (h.action === 'factory_cost' && h.field === POWERPLAY_KEEP) {
+      // Not a cost: only "this number is fine". Good for the number it names, nothing else.
+      kept = cost !== null && centsOf(h.toValue) === cost;
+    } else if (h.action === 'factory_cost') {
+      kept = false;
       cost = h.toValue === '' || h.toValue == null ? null : centsOf(h.toValue);
       costBy = h.actorName;
       costAt = h.at;
       costFrom = cost === null ? null : isPowerplayCost(h.field) ? 'powerplay' : 'factory';
       // The latest entry decides: a dispute stands until the factory enters its cost again (or Powerplay sets it quietly).
       disputed = h.field === POWERPLAY_DISPUTE && cost !== null;
+      disputeReason = disputed ? (h.reason ?? '').trim() : '';
       if (costFrom === 'factory') {
         factorySaid = cost;
         factorySaidAt = h.at;
@@ -152,7 +171,7 @@ export function jobMoneyOf(history: ChangeLogEntry[], finished: boolean, potShar
     balance: total - paid,
     dueNow: Math.max(0, target - paid),
     fullDue: finished,
-    costBy, costAt, costFrom, factorySaid, factorySaidAt, disputed,
+    costBy, costAt, costFrom, factorySaid, factorySaidAt, disputed, disputeReason, kept,
     payments: live.reverse(),
   };
 }

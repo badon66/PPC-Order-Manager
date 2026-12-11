@@ -136,3 +136,17 @@ test('the door: five wrong codes lock a device, a flood locks everyone, time let
   assert.ok(lockedFor(h, 'never-tried', t0 + 100) > 0);
   assert.equal(lockedFor(h, 'never-tried', t0 + GATE_WINDOW_MS + 200), 0);
 });
+
+test("a What's new line can be archived and brought back; archived is never new and nothing is lost", () => {
+  const o = Object.assign(blankOrder(), { id: 'arch1', teamName: 'Archers', status: 'in_production' as const, sentToFactoryAt: '2026-11-01' });
+  const mk = (action: ChangeLogEntry['action'], at: string, extra: Partial<ChangeLogEntry> = {}): ChangeLogEntry => ({ id: `e-${at}`, orderId: 'arch1', action, summary: '', actorEmail: '', actorName: 'Michael', at, ...extra });
+  const change = mk('field_changed', '2026-11-05T10:00:00.000Z', { field: 'teamName', fromValue: 'A', toValue: 'Archers' });
+  let card = jobCardOf(o, [], [change]);
+  assert.deepEqual([card.changes.length, card.archivedChanges.length, card.newChanges], [1, 0, 1]);
+  const gone = mk('factory_feed_archived', '2026-11-06T10:00:00.000Z', { field: change.id });
+  card = jobCardOf(o, [], [change, gone]);
+  assert.deepEqual([card.changes.length, card.archivedChanges.length, card.newChanges], [0, 1, 0]);
+  assert.deepEqual([card.archivedChanges[0].archivedAt, card.archivedChanges[0].archivedBy], ['2026-11-06T10:00:00.000Z', 'Michael']);
+  card = jobCardOf(o, [], [change, gone, mk('factory_feed_restored', '2026-11-07T10:00:00.000Z', { field: change.id })]);
+  assert.deepEqual([card.changes.length, card.archivedChanges.length], [1, 0]);
+});
