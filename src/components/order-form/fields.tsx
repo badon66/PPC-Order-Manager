@@ -31,11 +31,14 @@ export function TextField({
   hint,
   error,
   warning,
+  className = '',
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
+  /** Sizes the field (e.g. "w-40") — a box is as wide as what goes in it, not as wide as the page. */
+  className?: string;
   type?: 'text' | 'date' | 'url' | 'email' | 'tel';
   hint?: string;
   /** Blocking: the value was not saved. */
@@ -44,7 +47,7 @@ export function TextField({
   warning?: string;
 }) {
   return (
-    <label className="block">
+    <label className={`block ${className}`}>
       <span className="text-xs font-medium text-muted">{label}</span>
       <input
         className="mt-1"
@@ -71,15 +74,18 @@ export function TextArea({
   onChange,
   placeholder,
   rows = 3,
+  className = 'max-w-3xl',
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
   rows?: number;
+  /** A note is a sentence or two: capped so it doesn't run the width of a big monitor. */
+  className?: string;
 }) {
   return (
-    <label className="block">
+    <label className={`block ${className}`}>
       <span className="text-xs font-medium text-muted">{label}</span>
       <textarea
         className="mt-1"
@@ -98,11 +104,13 @@ export function NumberField({
   onChange,
   min = 0,
   testId,
+  className = '',
 }: {
   label: string;
   value: number;
   onChange: (v: number) => void;
   min?: number;
+  className?: string;
   /** Stable hook for tests — repeated labels inside set cards aren't unique. */
   testId?: string;
 }) {
@@ -117,10 +125,11 @@ export function NumberField({
   const [text, setText] = useState(shown);
   const [editing, setEditing] = useState(false);
   return (
-    <label className="block">
+    <label className={`block ${className}`}>
       <span className="text-xs font-medium text-muted">{label}</span>
+      {/* A count is two or three digits: the box is sized for that. */}
       <input
-        className="mt-1"
+        className="mt-1 block max-w-[7rem]"
         type="number"
         min={min}
         inputMode="numeric"
@@ -149,10 +158,13 @@ export function Toggle({
   label,
   checked,
   onChange,
+  className = 'w-full',
 }: {
   label: string;
   checked: boolean;
   onChange: (v: boolean) => void;
+  /** Width. A switch on a line of its own takes "w-full sm:w-80", not the whole page. */
+  className?: string;
 }) {
   return (
     <button
@@ -160,7 +172,7 @@ export function Toggle({
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className={`flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left text-sm font-semibold transition-colors ${
+      className={`flex ${className} items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left text-sm font-semibold transition-colors ${
         checked
           ? 'border-ppc-gold/70 bg-ppc-gold/10 text-ppc-gold'
           : 'border-line bg-surface-2 text-muted hover:border-line'
@@ -195,6 +207,7 @@ export function ChoiceGroup<T extends string>({
   onChange,
   columns = 3,
   allowClear = false,
+  className,
 }: {
   label: string;
   choices: ReadonlyArray<Choice<T>>;
@@ -202,9 +215,12 @@ export function ChoiceGroup<T extends string>({
   onChange: (v: T | null) => void;
   columns?: 1 | 2 | 3;
   allowClear?: boolean;
+  /** e.g. "max-w-xl" for two short choices that shouldn't stretch across the page. */
+  className?: string;
 }) {
   return (
-    <div>
+    // Two or three short choices don't need the width of the page: capped unless the caller says otherwise.
+    <div className={className ?? (columns === 3 ? 'max-w-4xl' : 'max-w-2xl')}>
       <span className="text-xs font-medium text-muted">{label}</span>
       <div
         className={`mt-1.5 grid gap-2 ${columns === 1 ? '' : columns === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}

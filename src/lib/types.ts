@@ -176,6 +176,17 @@ export type NameStyle = (typeof NAME_STYLES)[number];
 
 export const CAPTAIN_PATCH_STYLES = ['standard_matching', 'custom_design'] as const;
 export type CaptainPatchStyle = (typeof CAPTAIN_PATCH_STYLES)[number];
+export type CaptainPlacement = 'attached' | 'loose';
+/** The team's answer about captain patches, on a submission. */
+export interface SubmittedCaptainPatches {
+  placement: CaptainPlacement;
+  /** Per set. */
+  c: number;
+  a: number;
+  notes: string;
+}
+export const INNER_COLLARS = ['none', 'text', 'design'] as const;
+export type InnerCollar = (typeof INNER_COLLARS)[number];
 
 /**
  * Artwork roles. Replaces the ~28 individually-numbered file columns in the old
@@ -185,6 +196,8 @@ export type CaptainPatchStyle = (typeof CAPTAIN_PATCH_STYLES)[number];
 export const ASSET_ROLES = [
   'design_reference',
   'collar_reference',
+  // The design that goes INSIDE the collar (when it's a picture, not a word).
+  'inner_collar_design',
   'main_crest',
   'number_reference',
   'number_reference_home',
@@ -852,6 +865,22 @@ export interface Order {
   captainAwayCQuantity: number;
   captainAwayAQuantity: number;
   captainPatchNotes: string;
+  /** Sewn on the wearers' jerseys, or loose in the box. null = not answered yet. See lib/captain-patches.ts. */
+  captainPatchPlacement: CaptainPlacement | null;
+  /** Who wears them, typed — only used until the roster says (RosterEntry.captaincy). */
+  captainWearerC: string;
+  captainWearerA: string;
+  /** When the TEAM answered the captain-patch question on their form (accepted onto the order). */
+  captainPatchAnsweredAt: string | null;
+
+  /**
+   * Inside of the collar: nothing, an uploaded design (asset role
+   * `inner_collar_design`), or — the usual — a word in a colour.
+   */
+  innerCollar: InnerCollar;
+  innerCollarText: string;
+  innerCollarColor: string;
+  innerCollarNotes: string;
 
   hasShoulderLogos: boolean;
   shoulderLogosSame: boolean;
@@ -1090,6 +1119,8 @@ export interface ClientRosterSubmission {
   inspiration: SubmittedInspiration[];
   /** "Your colours", typed on the design page. */
   colours: string;
+  /** Captain patches: attached or loose, and how many. Absent when they weren't asked or didn't answer. */
+  captainPatches?: SubmittedCaptainPatches;
   /** Only present when personalDetails was requested. */
   contact?: SubmittedContact;
   confirmed: boolean;

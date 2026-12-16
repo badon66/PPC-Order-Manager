@@ -11,12 +11,13 @@ import { approvalOpen, computeTotals, contactFullName, describeOrderTotals, desc
 import { resolveAll } from '@/lib/storage';
 import { asDownload, downloadName } from '@/lib/download';
 import { baseUrl, isLocalUrl } from '@/lib/base-url';
+import { wearersLine } from '@/lib/captain-patches';
 import { ArtworkGallery } from '@/components/artwork-gallery';
 import { Button, Card, Field, Section, Stat, StatusBadge, Warning, WebsiteBadge, YesNo } from '@/components/ui';
 import { EnquiryCard } from '@/components/enquiry-card';
 import { CopyButton, OperationalControls } from '@/components/order-controls';
 import { FactoryLink } from '@/components/factory-link';
-import { CUSTOM_BRANDING_ROLES, CaptainCountFields, CustomBrandingList, KeeperBadge, OwnerSectionComments, SetAddonsColumns, SetBuildsList, typesBySet } from '@/components/build-sheet';
+import { CUSTOM_BRANDING_ROLES, CaptainCountFields, CaptainPlacementLine, InnerCollarBlock, CustomBrandingList, KeeperBadge, OwnerSectionComments, SetAddonsColumns, SetBuildsList, typesBySet } from '@/components/build-sheet';
 import { buildsDiffer, jerseyTypesInUse } from '@/lib/order-utils';
 import { keepersOfSet } from '@/lib/keepers';
 import { SubmissionReview } from '@/components/submission-review';
@@ -182,7 +183,8 @@ export default async function OrderDetail({ params }: { params: Promise<{ id: st
     roster.some((r) => (r.pantShellSize ?? '').trim() !== '');
 
   return (
-    <div className="space-y-5">
+    // ppc-photos-75: Keenan's screens show uploaded pictures a quarter smaller (globals.css).
+    <div className="ppc-photos-75 space-y-5">
       <Link href="/orders" className="text-sm font-semibold text-muted hover:text-ppc-gold">
         ← Back to Orders
       </Link>
@@ -605,6 +607,7 @@ export default async function OrderDetail({ params }: { params: Promise<{ id: st
               </Field>
               <CaptainCountFields order={order} />
             </div>
+            <CaptainPlacementLine placement={order.captainPatchPlacement ?? null} wearers={wearersLine(order, roster)} />
             {order.captainPatchNotes && (
               <p className="mt-2 text-sm text-muted">{order.captainPatchNotes}</p>
             )}
@@ -752,6 +755,7 @@ export default async function OrderDetail({ params }: { params: Promise<{ id: st
             <Field label="Main Crest Notes">{order.mainCrestNotes}</Field>
           </div>
         )}
+        <InnerCollarBlock sheet={{ innerCollar: order.innerCollar ?? 'none', innerCollarText: order.innerCollarText ?? '', innerCollarColor: order.innerCollarColor ?? '', innerCollarNotes: order.innerCollarNotes ?? '' }} />
       </Section>
 
       <Section title="Notes & Approval">

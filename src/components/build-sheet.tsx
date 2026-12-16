@@ -4,6 +4,7 @@ import {
   PANT_SHELL_TYPE_LABELS, PANT_TOGGLES, SHOULDER_CUT_LABELS, SOCK_TYPE_LABELS,
   addonHint, buildAddonsForJerseyType, sizeLabel, tierById,
 } from '@/lib/constants';
+import { CAPTAIN_PLACEMENT_META } from '@/lib/captain-patches';
 import { buildsDiffer, captainCounts, customBrandingFiles, jerseyTypesInUse, perSetShellTypes, perSetSockTypes, setBuilds } from '@/lib/order-utils';
 import { describeOrderTotals, describeSet, offersGoaliePantOption, orderIncludesPantShells, orderIncludesSocks, type OrderTotals } from '@/lib/order-utils';
 import { isNoName } from '@/lib/roster-edit';
@@ -237,6 +238,38 @@ export function typesBySet(order: Pick<BuildSheet, 'sets' | 'jerseyType' | 'jers
 }
 
 /** C's and A's — one count, or home and away separately (different designs). */
+/** Where the captain patches go and who wears them — said in full, on every sheet. */
+export function CaptainPlacementLine({ placement, wearers }: { placement: 'attached' | 'loose' | null; wearers: string }) {
+  if (!placement) return null;
+  return (
+    <p className="mt-2 text-sm" data-note-key="captain:placement" data-note-label="Where the captain patches go">
+      <span className="font-semibold">{CAPTAIN_PLACEMENT_META[placement].label}.</span>{' '}
+      {placement === 'attached'
+        ? wearers ? <>Worn by — {wearers}</> : <span className="text-amber-200">Who wears them is still to come.</span>
+        : <span className="text-muted">Not sewn on: pack them with the order.</span>}
+    </p>
+  );
+}
+
+/** Inside of the collar: the word and its colour (a design is a picture in the gallery). */
+export function InnerCollarBlock({ sheet }: { sheet: { innerCollar: 'none' | 'text' | 'design'; innerCollarText: string; innerCollarColor: string; innerCollarNotes: string } }) {
+  if (sheet.innerCollar === 'none') return null;
+  return (
+    <div className="mt-4 rounded-lg border border-line bg-surface-2 p-3" data-note-key="artwork:inner-collar" data-note-label="Inside collar">
+      <div className="text-sm font-bold text-ppc-gold">Inside Collar</div>
+      {sheet.innerCollar === 'text' ? (
+        <div className="mt-2 grid gap-4 sm:grid-cols-3">
+          <Field label="Word(s)">{sheet.innerCollarText}</Field>
+          <Field label="Colour">{sheet.innerCollarColor}</Field>
+        </div>
+      ) : (
+        <p className="mt-1 text-sm">A design — see “Inside Collar Design” in the pictures above.</p>
+      )}
+      {sheet.innerCollarNotes && <p className="mt-2 whitespace-pre-wrap text-sm text-muted">{sheet.innerCollarNotes}</p>}
+    </div>
+  );
+}
+
 export function CaptainCountFields({ order }: { order: Parameters<typeof captainCounts>[0] }) {
   return (
     <>
@@ -523,6 +556,7 @@ export function AddOnsSection({
             </Field>
             <CaptainCountFields order={sheet} />
           </div>
+          <CaptainPlacementLine placement={sheet.captainPatchPlacement} wearers={sheet.captainWearers} />
           {sheet.captainPatchNotes && (
             <p className="mt-2 text-sm text-muted" data-note-key="captain:notes" data-note-label="Captain patch notes">{sheet.captainPatchNotes}</p>
           )}
@@ -738,6 +772,7 @@ export function ArtworkSection({
           <Field label="Main Crest Notes">{sheet.mainCrestNotes}</Field>
         </div>
       )}
+      <InnerCollarBlock sheet={sheet} />
     </Section>
   );
 }

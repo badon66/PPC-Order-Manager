@@ -322,6 +322,13 @@ function SubmissionCard({
       {s.colours && (
         <p className="mt-3 text-sm"><span className="text-muted">Colours:</span> {s.colours}</p>
       )}
+      {s.captainPatches && (
+        <p className="mt-3 text-sm">
+          <span className="text-muted">Captain patches:</span>{' '}
+          {s.captainPatches.placement === 'attached' ? 'attached to the jerseys (the players are marked on the roster)' : 'loose in the box'} · {s.captainPatches.c} C · {s.captainPatches.a} A
+          {s.captainPatches.notes ? ` · “${s.captainPatches.notes}”` : ''}
+        </p>
+      )}
 
       {s.players.length > 0 && (
         <div className="mt-3">

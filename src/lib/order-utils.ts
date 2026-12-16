@@ -1,3 +1,4 @@
+import { STANDARD_CAPTAIN_A, STANDARD_CAPTAIN_C } from './captain-patches';
 import type { ExtraJersey, JerseyTier, JerseyType, Order, OrderMode, PantShellType, RosterEntry, SetQuantities, SockType } from './types';
 import { DEFAULT_CLIENT_LINK_SECTIONS } from './types';
 import { BUILD_ADDON_KEYS, LEAD_TIME_DAYS } from './constants';
@@ -616,13 +617,23 @@ export function blankOrder(): Order {
     sentToFactoryAt: null,
     nameStyle: 'free_standing_letters',
 
-    hasCaptainPatches: false,
+    // A new order starts with captain patches ON at the standard 1 C + 3 A's
+    // (Keenan, 2026-12-16). The away numbers only count on a home/away order.
+    hasCaptainPatches: true,
     captainPatchStyle: null,
-    captainCQuantity: 0,
-    captainAQuantity: 0,
-    captainAwayCQuantity: 0,
-    captainAwayAQuantity: 0,
+    captainCQuantity: STANDARD_CAPTAIN_C,
+    captainAQuantity: STANDARD_CAPTAIN_A,
+    captainAwayCQuantity: STANDARD_CAPTAIN_C,
+    captainAwayAQuantity: STANDARD_CAPTAIN_A,
     captainPatchNotes: '',
+    captainPatchPlacement: null,
+    captainWearerC: '',
+    captainWearerA: '',
+    captainPatchAnsweredAt: null,
+    innerCollar: 'none',
+    innerCollarText: '',
+    innerCollarColor: '',
+    innerCollarNotes: '',
 
     hasShoulderLogos: false,
     shoulderLogosSame: true,

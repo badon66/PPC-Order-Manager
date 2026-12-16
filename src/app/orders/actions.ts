@@ -144,6 +144,8 @@ const EDITABLE: ReadonlyArray<keyof Order> = [
   'extraJerseyDetails', 'requestApproval',
   'customBranding', 'customBrandingNotes', 'customBrandingItems', 'sectionComments',
   'captainAwayCQuantity', 'captainAwayAQuantity',
+  'captainPatchPlacement', 'captainWearerC', 'captainWearerA',
+  'innerCollar', 'innerCollarText', 'innerCollarColor', 'innerCollarNotes',
 ];
 
 /**

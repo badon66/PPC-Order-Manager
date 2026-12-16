@@ -1,5 +1,6 @@
 'use client';
 
+import { sizeLabel } from '@/lib/constants';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { acceptRosterImport } from '@/app/orders/actions';
@@ -479,7 +480,7 @@ function Question({ issue: i, a, r, d, patch, setDecisions, setColumn }: {
       <div className={box}>
         <p>{i.message}</p>
         <div className="mt-2 flex flex-wrap gap-2">
-          <button type="button" className={`${CHIP} border-line`} onClick={() => setDecisions((x) => ({ ...x, bare: { ...x.bare, [c]: 'senior' } }))}>Adult sizes (S → Senior Small)</button>
+          <button type="button" className={`${CHIP} border-line`} onClick={() => setDecisions((x) => ({ ...x, bare: { ...x.bare, [c]: 'senior' } }))}>Adult sizes (S → Small)</button>
           <button type="button" className={`${CHIP} border-line`} onClick={() => setDecisions((x) => ({ ...x, bare: { ...x.bare, [c]: 'youth' } }))}>Youth sizes (S → Youth S/M)</button>
         </div>
       </div>
@@ -529,12 +530,12 @@ function ValueQuestion({ p, message, onPick }: { p: PendingValue; message: strin
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {p.suggestion && (
           <button type="button" className={`${CHIP} border-ppc-gold text-ppc-gold`} onClick={() => onPick(p.suggestion!)}>
-            {p.suggestion}{p.suggestedBy === 'ai' ? ' (AI suggests)' : ' (likely)'}
+            {sizeLabel(p.suggestion)}{p.suggestedBy === 'ai' ? ' (AI suggests)' : ' (likely)'}
           </button>
         )}
         <select value="" onChange={(e) => e.target.value && onPick(e.target.value)} aria-label={`Size for "${p.raw}"`}>
           <option value="">Pick a size…</option>
-          {options.map((o) => <option key={o} value={o}>{o}</option>)}
+          {options.map((o) => <option key={o} value={o}>{sizeLabel(o)}</option>)}
         </select>
         <button type="button" className={`${CHIP} border-line`} onClick={() => onPick('')}>Leave blank</button>
         <button type="button" className={`${CHIP} border-line`} onClick={() => onPick('=raw')} title="Keep it exactly as they wrote it">Keep &quot;{p.raw}&quot;</button>
@@ -635,7 +636,7 @@ function SizeCell({ field, goalie, value, onChange, was }: { field: SizeField; g
     <td className="py-1.5 pr-2 align-top">
       <select value={value} onChange={(e) => onChange(e.target.value)} className={!value && was ? 'border-amber-400' : ''}>
         <option value="">—</option>
-        {options.map((o) => <option key={o} value={o}>{o}</option>)}
+        {options.map((o) => <option key={o} value={o}>{sizeLabel(o)}</option>)}
         {value && !options.includes(value) && <option value={value}>{value} (as written)</option>}
       </select>
       <Was v={was} />

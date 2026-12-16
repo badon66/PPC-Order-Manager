@@ -120,6 +120,15 @@ export interface BuildSheet {
   /** Home/away: the away set's own C's and A's (see captainCounts). */
   captainAwayCQuantity: number;
   captainAwayAQuantity: number;
+  /** Sewn on the wearers' jerseys or loose in the box; null = not decided. */
+  captainPatchPlacement: Order['captainPatchPlacement'];
+  /** "C: #9 SMITH · A: #4 ORR" when attached and known; '' otherwise. */
+  captainWearers: string;
+  /** Inside of the collar: a word in a colour, or a design (asset role inner_collar_design). */
+  innerCollar: Order['innerCollar'];
+  innerCollarText: string;
+  innerCollarColor: string;
+  innerCollarNotes: string;
   shoulderLogosSame: boolean;
   roster: RosterEntry[];
   /** Numbers and sizes for the spare jerseys. */
@@ -324,6 +333,8 @@ export interface Repository {
     /** Whether the order actually includes socks / pant shells. */
     includesSocks: boolean;
     includesPantShells: boolean;
+    /** The order has captain patches: what's on it now. null = none, not asked. */
+    captainPatches: { placement: Order['captainPatchPlacement']; c: number; a: number } | null;
     /**
      * Players on the team — how many roster slots the form opens with.
      * Not the jersey count: home/away doubles jerseys, not people.

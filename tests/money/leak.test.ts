@@ -138,6 +138,8 @@ import { listPrice, orderValueOf } from '@/lib/pricing';
 
 function sized(over: Partial<Order>): Order {
   const o = blankOrder();
+  // These price the jerseys alone; a new order's standard captain patches are priced in their own test.
+  o.hasCaptainPatches = false;
   o.jerseyTier = 'premier';
   o.jerseyType = 'sublimated';
   o.sets = [{ ...o.sets[0], playerJerseys: 16, goalieJerseys: 2, sockPairs: 0, pantShells: 0 }];

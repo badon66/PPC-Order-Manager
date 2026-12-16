@@ -1,4 +1,4 @@
-import { CSV_COLUMNS } from './constants';
+import { CSV_COLUMNS, JERSEY_SIZES, PANT_SHELL_SIZES, SOCK_SIZES, sizeLabel, storedSize } from './constants';
 import type { RosterEntry } from './types';
 import { blankRosterEntry } from './order-utils';
 import { NO_NAME_LABEL, isNoName, parsesAsNoName } from './roster-edit';
@@ -37,9 +37,10 @@ export function rosterToCsv(
       r.number,
       r.isGoalie ? 'Yes' : 'No',
       r.captaincy || '',
-      r.sockOnly ? 'Sock Only' : r.jerseySize,
-      r.sockSize,
-      r.pantShellSize,
+      // Sizes as people read them — no "Senior" (only youth says which). The import puts it back.
+      r.sockOnly ? 'Sock Only' : sizeLabel(r.jerseySize),
+      sizeLabel(r.sockSize),
+      sizeLabel(r.pantShellSize),
       r.jerseysPerPlayer,
       r.socksPerPlayer,
       r.homeJersey,
@@ -170,9 +171,9 @@ export function csvToRoster(text: string, orderId: string): CsvImportResult {
     const letter = get(row, 'letter').trim().toUpperCase();
     e.captaincy = sockOnly ? '' : letter === 'C' || letter === 'A' ? letter : '';
     e.sockOnly = sockOnly;
-    e.jerseySize = sockOnly ? '' : jerseyRaw;
-    e.sockSize = get(row, 'sockSize');
-    e.pantShellSize = get(row, 'pantSize');
+    e.jerseySize = sockOnly ? '' : storedSize(jerseyRaw, JERSEY_SIZES);
+    e.sockSize = storedSize(get(row, 'sockSize'), SOCK_SIZES);
+    e.pantShellSize = storedSize(get(row, 'pantSize'), PANT_SHELL_SIZES);
     e.jerseysPerPlayer = num(get(row, 'jerseys'), sockOnly ? 0 : 1);
     e.socksPerPlayer = num(get(row, 'socks'), 1);
     e.homeJersey = num(get(row, 'homeJersey'));

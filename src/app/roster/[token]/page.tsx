@@ -95,6 +95,7 @@ export default async function ClientRosterPage({ params }: { params: Promise<{ t
           existingRosterCount={link.existingRosterCount}
           includesSocks={link.includesSocks}
           includesPantShells={link.includesPantShells}
+          captainPatches={link.captainPatches}
           jerseyCount={link.jerseyCount}
           extraJerseys={link.extraJerseys}
           extraJerseyDetails={link.extraJerseyDetails}
@@ -113,6 +114,7 @@ export default async function ClientRosterPage({ params }: { params: Promise<{ t
                   logos: previous.logos,
                   inspiration: previous.inspiration ?? [],
                   colours: previous.colours,
+                  captainPatches: previous.captainPatches,
                   contact: previous.contact,
                   submittedAt: previous.submittedAt,
                 }

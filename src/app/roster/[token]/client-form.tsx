@@ -11,6 +11,8 @@ import type {
 } from '@/lib/types';
 // Type-only, so nothing of the server-side storage module reaches the browser bundle.
 import type { UploadPurpose } from '@/lib/storage';
+import { CAPTAIN_NOTE_MAX, CAPTAIN_PLACEMENT_META, MAX_CAPTAIN_PATCHES } from '@/lib/captain-patches';
+import type { CaptainPlacement, SubmittedCaptainPatches } from '@/lib/types';
 import { CaptaincyPicker } from '@/components/captaincy';
 import { FilePreview } from '@/components/file-preview';
 import { submitClientForm } from './actions';
@@ -44,6 +46,7 @@ export interface PreviousSubmission {
   inspiration: SubmittedInspiration[];
   /** "Your colours", typed on the design page. */
   colours?: string;
+  captainPatches?: SubmittedCaptainPatches;
   contact?: SubmittedContact;
   submittedAt: string;
 }
@@ -56,6 +59,8 @@ type Props = {
   existingRosterCount: number;
   includesSocks: boolean;
   includesPantShells: boolean;
+  /** The order has captain patches: what's on it now. null = none, so nothing is asked. */
+  captainPatches?: { placement: CaptainPlacement | null; c: number; a: number } | null;
   jerseyCount: number;
   extraJerseys: number;
   extraJerseyDetails: ExtraJersey[];
@@ -185,7 +190,7 @@ function sizeOptions(options: readonly string[], current: string) {
 }
 
 export function ClientForm({
-  token, teamName, sections, existingRosterCount, includesSocks, includesPantShells,
+  token, teamName, sections, existingRosterCount, includesSocks, includesPantShells, captainPatches = null,
   jerseyCount, extraJerseys, extraJerseyDetails, previous, previousPreviews, variant, stage, currentRoster = [],
   contactOnFile,
 }: Props) {
@@ -357,6 +362,13 @@ export function ClientForm({
   const [logos, setLogos] = useState<SubmittedLogo[]>(previous?.logos ?? []);
   const [inspiration, setInspiration] = useState<SubmittedInspiration[]>(previous?.inspiration ?? []);
   const [colours, setColours] = useState(previous?.colours ?? '');
+  // Captain patches: starts from what they last sent, else what's on the order. Sent only once they pick where the patches go.
+  const [captain, setCaptain] = useState<{ placement: CaptainPlacement | null; c: number; a: number; notes: string }>(() =>
+    previous?.captainPatches
+      ? { ...previous.captainPatches }
+      : { placement: captainPatches?.placement ?? null, c: captainPatches?.c ?? 1, a: captainPatches?.a ?? 3, notes: '' },
+  );
+  const askCaptain = Boolean(captainPatches) && sections.roster;
   const [contact, setContact] = useState<SubmittedContact>(contactOnFile ?? previous?.contact ?? blankContact());
   const [previews, setPreviews] = useState<Record<string, string>>(previousPreviews);
   const addPreview = (fileUrl: string, url: string) =>
@@ -388,6 +400,7 @@ export function ClientForm({
       {
         players: rosterAnswer === 'typed' ? players : [],
         extras, logos, inspiration, colours,
+        captainPatches: askCaptain && captain.placement ? captain : undefined,
         rosterAnswer: sections.roster ? rosterAnswer : undefined,
         rosterFiles: rosterAnswer === 'file' ? rosterFiles : [],
         convertedFrom: rosterAnswer === 'typed' ? convertedFrom : null,
@@ -523,6 +536,8 @@ export function ClientForm({
           }
         >
           <RosterQuestion value={rosterAnswer} onChange={setRosterAnswer} />
+
+          {askCaptain && <CaptainQuestion value={captain} onChange={setCaptain} typed={rosterAnswer === 'typed'} />}
 
           {rosterAnswer === 'typed' && (
           <div className="mt-4">
@@ -916,6 +931,63 @@ function Step({ n, title, hint, children }: { n: number; title: string; hint: st
  * The one question the roster section opens with. Three answers, one tap
  * each, so "we don't have the names yet" is as easy to say as sending them.
  */
+/**
+ * Captain patches: sewn on or loose, and how many. Who wears them is the
+ * Captain / Alternate picker on each player's row — the same marks the
+ * factory reads on the roster.
+ */
+function CaptainQuestion({
+  value, onChange, typed,
+}: {
+  value: { placement: CaptainPlacement | null; c: number; a: number; notes: string };
+  onChange: (v: { placement: CaptainPlacement | null; c: number; a: number; notes: string }) => void;
+  typed: boolean;
+}) {
+  const num = (raw: string) => Math.max(0, Math.min(MAX_CAPTAIN_PATCHES, Math.floor(Number(raw)) || 0));
+  return (
+    <div className="mt-4 rounded-lg border border-line bg-surface-2 p-3.5" data-testid="captain-question">
+      <p className="text-sm font-semibold">Captain patches (C and A)</p>
+      <p className="text-xs text-muted">Your order includes them. Tell us where they go and how many you need.</p>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Where do the captain patches go?">
+        {(Object.keys(CAPTAIN_PLACEMENT_META) as CaptainPlacement[]).map((p) => {
+          const on = value.placement === p;
+          return (
+            <button
+              key={p} type="button" role="radio" aria-checked={on} onClick={() => onChange({ ...value, placement: p })}
+              className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${on ? 'border-ppc-gold bg-ppc-gold/10' : 'border-line bg-surface hover:border-ppc-gold/50'}`}
+            >
+              <span className={`block text-sm font-semibold ${on ? 'text-ppc-gold' : ''}`}>{CAPTAIN_PLACEMENT_META[p].label}</span>
+              <span className="block text-xs text-muted">{CAPTAIN_PLACEMENT_META[p].blurb}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        <label className="block">
+          <span className="text-xs font-medium text-muted">Captains (C)</span>
+          <input type="number" min={0} max={MAX_CAPTAIN_PATCHES} inputMode="numeric" value={value.c} onChange={(e) => onChange({ ...value, c: num(e.target.value) })} className="mt-1 block w-20" />
+        </label>
+        <label className="block">
+          <span className="text-xs font-medium text-muted">Alternates (A)</span>
+          <input type="number" min={0} max={MAX_CAPTAIN_PATCHES} inputMode="numeric" value={value.a} onChange={(e) => onChange({ ...value, a: num(e.target.value) })} className="mt-1 block w-20" />
+        </label>
+        <label className="block min-w-[12rem] flex-1">
+          <span className="text-xs font-medium text-muted">Anything else about them (optional)</span>
+          <input type="text" maxLength={CAPTAIN_NOTE_MAX} value={value.notes} onChange={(e) => onChange({ ...value, notes: e.target.value })} className="mt-1 block w-full" placeholder="e.g. the C rotates, leave it loose" />
+        </label>
+      </div>
+      <p className="mt-2 text-xs text-muted">Most teams take 1 C and 3 A&apos;s. That&apos;s per set if you have home and away.</p>
+      {value.placement === 'attached' && (
+        <p className="mt-2 rounded border border-ppc-gold/40 bg-ppc-gold/5 px-2.5 py-1.5 text-xs">
+          {typed
+            ? 'Pick who wears them on the roster below: choose Captain or Alternate on those players’ rows.'
+            : 'Tell us who wears them: type your roster in (choose Captain or Alternate on those players), or put the names in the box above.'}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function RosterQuestion({ value, onChange }: { value: RosterAnswer | null; onChange: (v: RosterAnswer) => void }) {
   const options: Array<{ v: RosterAnswer; title: string; sub: string }> = [
     { v: 'typed', title: "Yes — I'll type it in", sub: 'Names, numbers and sizes, one player at a time.' },

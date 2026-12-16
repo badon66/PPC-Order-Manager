@@ -6,7 +6,8 @@ import type {
 } from '@/lib/types';
 import { COMMENT_AUDIENCES, COMMENT_SECTIONS, DEFAULT_APP_SETTINGS, DEFAULT_CLIENT_LINK_SECTIONS, ROSTER_ANSWER_LABELS } from '@/lib/types';
 import type { CommentAudience, CommentSection, FactoryRates, SectionComment, SheetComment } from '@/lib/types';
-import { STATUS_META, awaitingFinish, captaincyLabel } from '@/lib/constants';
+import { captainPatchOf, wearersLine } from '@/lib/captain-patches';
+import { STATUS_META, awaitingFinish, captaincyLabel, sizeLabel } from '@/lib/constants';
 import { nextHomeAwayClaims } from '@/lib/roster-edit';
 import { planNewRoster, rosterLabel } from '@/lib/roster-versions';
 import {
@@ -90,6 +91,14 @@ export function healOrder(o: Order): Order {
     : [];
   o.captainAwayCQuantity ??= 0;
   o.captainAwayAQuantity ??= 0;
+  o.captainPatchPlacement ??= null;
+  o.captainWearerC ??= '';
+  o.captainWearerA ??= '';
+  o.captainPatchAnsweredAt ??= null;
+  o.innerCollar ??= 'none';
+  o.innerCollarText ??= '';
+  o.innerCollarColor ??= '';
+  o.innerCollarNotes ??= '';
   o.sectionComments ??= {};
   o.approvedNotes ??= [];
   // Not minted here: a heal runs on every read and isn't persisted, so a token
@@ -371,16 +380,17 @@ export function diffSubmissions(
           section: 'roster',
           label: `Player ${p.playerNameAsPrinted || p.number || '(unnamed)'}`,
           from: '—',
-          to: `added (#${p.number || '?'}, ${p.jerseySize || 'no size'})`,
+          to: `added (#${p.number || '?'}, ${sizeLabel(p.jerseySize) || 'no size'})`,
         });
         continue;
       }
       const fields: Array<[string, string, string]> = [
         ['name', was.playerNameAsPrinted, p.playerNameAsPrinted],
         ['number', was.number, p.number],
-        ['jersey size', was.jerseySize, p.jerseySize],
-        ['sock size', was.sockSize, p.sockSize],
-        ['pant shell size', was.pantShellSize ?? '', p.pantShellSize ?? ''],
+        // As people read them: never "Senior" (this text is shown to Keenan and, clipped, to the factory).
+        ['jersey size', sizeLabel(was.jerseySize), sizeLabel(p.jerseySize)],
+        ['sock size', sizeLabel(was.sockSize), sizeLabel(p.sockSize)],
+        ['pant shell size', sizeLabel(was.pantShellSize), sizeLabel(p.pantShellSize)],
         ['notes', was.notes, p.notes],
       ];
       for (const [what, from, to] of fields) {
@@ -415,7 +425,7 @@ export function diffSubmissions(
         out.push({
           section: 'roster',
           label: `Player ${p.playerNameAsPrinted || p.number || '(unnamed)'}`,
-          from: `#${p.number || '?'}, ${p.jerseySize || 'no size'}`,
+          from: `#${p.number || '?'}, ${sizeLabel(p.jerseySize) || 'no size'}`,
           to: 'removed',
         });
       }
@@ -516,6 +526,7 @@ export function submissionLogEntries(
     }
     if (created.rosterFiles.length) parts.push(`${created.rosterFiles.length} roster file(s)`);
     if (created.rosterAnswer === 'later') parts.push('roster not ready yet');
+    if (created.captainPatches) parts.push('captain patch answer');
     if (created.logos.length) parts.push(`${created.logos.length} logo(s)`);
     if (created.inspiration.length) parts.push(`${created.inspiration.length} inspiration image(s)`);
     if (created.colours) parts.push('team colours');
@@ -722,6 +733,14 @@ export function planAcceptance(
     parts.push(`${submission.inspiration.length} inspiration image(s) added to design references`);
   }
 
+  // Their answer about captain patches: where they go and how many. Who
+  // wears them rides on the roster rows above (captaincy).
+  if (submission.captainPatches && order.hasCaptainPatches) {
+    Object.assign(orderPatch, captainPatchOf(order, submission.captainPatches, now));
+    const k = submission.captainPatches;
+    parts.push(`captain patches: ${k.placement === 'attached' ? 'attached to the jerseys' : 'loose in the box'}, ${k.c} C and ${k.a} A`);
+  }
+
   // Appended, never overwritten — Keenan's own notes on the order stay, and a
   // second submission with the same colours doesn't repeat itself.
   if (submission.colours && !(order.designReferenceNotes || '').includes(`Team colours: ${submission.colours}`)) {
@@ -844,6 +863,13 @@ export function buildSheetOf(o: Order, roster: RosterEntry[]): BuildSheet {
     captainAQuantity: o.captainAQuantity,
     captainAwayCQuantity: o.captainAwayCQuantity ?? 0,
     captainAwayAQuantity: o.captainAwayAQuantity ?? 0,
+    captainPatchPlacement: o.hasCaptainPatches ? o.captainPatchPlacement ?? null : null,
+    // Who wears them, in words — off the roster's own marks, else what was typed.
+    captainWearers: o.hasCaptainPatches ? wearersLine(o, roster) : '',
+    innerCollar: o.innerCollar ?? 'none',
+    innerCollarText: o.innerCollar === 'text' ? o.innerCollarText ?? '' : '',
+    innerCollarColor: o.innerCollar === 'text' ? o.innerCollarColor ?? '' : '',
+    innerCollarNotes: (o.innerCollar ?? 'none') === 'none' ? '' : o.innerCollarNotes ?? '',
     shoulderLogosSame: o.shoulderLogosSame,
     roster: [...roster].sort((a, b) => a.sortOrder - b.sortOrder),
     // Spares are on both sheets — they're part of what's being made, and a
@@ -1186,6 +1212,8 @@ export function rosterLinkView(o: Order, existingRosterCount: number, history: C
   /** Whether to ask for sock / pant shell sizes at all. */
   includesSocks: boolean;
   includesPantShells: boolean;
+  /** The order has captain patches: what's on it now, for the team to confirm or change. null = no patches, not asked. */
+  captainPatches: { placement: Order['captainPatchPlacement']; c: number; a: number } | null;
   /**
    * How many PEOPLE are on the team — the number of roster slots the form
    * opens with. Not the jersey total: home/away doubles the jerseys and not
@@ -1222,6 +1250,9 @@ export function rosterLinkView(o: Order, existingRosterCount: number, history: C
     orderMode: o.orderMode,
     includesSocks: orderIncludesSocks(o),
     includesPantShells: orderIncludesPantShells(o),
+    captainPatches: o.hasCaptainPatches
+      ? { placement: o.captainPatchPlacement ?? null, c: o.captainCQuantity || 0, a: o.captainAQuantity || 0 }
+      : null,
     // Roster jerseys only — extras are spares nobody's name goes on.
     jerseyCount: rosterSlotCount(o),
     // Spares are asked for separately: no name goes on them, but they still

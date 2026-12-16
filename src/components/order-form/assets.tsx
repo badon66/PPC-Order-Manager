@@ -262,7 +262,7 @@ export function AssetGroup({
 
       {onNotesChange && (
         <textarea
-          className="mt-3"
+          className="mt-3 block max-w-3xl"
           rows={2}
           placeholder={`${title} notes...`}
           value={notes ?? ''}

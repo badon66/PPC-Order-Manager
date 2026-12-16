@@ -9,6 +9,7 @@ import type { Order, RosterEntry } from '@/lib/types';
 
 function setup(): { o: Order; roster: RosterEntry[] } {
   const o = blankOrder();
+  o.captainCQuantity = 0;
   o.id = 'o1';
   o.teamName = 'Riverbend Rockets';
   o.orderValue = 7391;

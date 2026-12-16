@@ -155,3 +155,14 @@ body.ppc-note-picking [data-notes-ui], body.ppc-note-picking [data-notes-ui] * {
 span[data-noted]::after, p[data-noted]::after, li[data-noted]::after { top: -9px; right: -9px; }
 .ppc-note-selected { outline: 2px dashed var(--gold) !important; outline-offset: 3px; border-radius: 6px; scroll-margin: 84px 0 0; }
 .ppc-note-flash { outline: 3px solid var(--gold) !important; outline-offset: 3px; transition: outline-color .3s; }
+
+/*
+ * Keenan's own screens (the order form and his order page) show uploaded
+ * pictures a quarter smaller (2026-12-16) — on a big monitor they were huge.
+ * Still whole, still their own shape. The customer's and the factory's sheets
+ * don't carry this class and stay full size.
+ */
+.ppc-photos-75 a:has(> img.ppc-photo),
+.ppc-photos-75 img.ppc-tile-photo {
+  max-width: 75%;
+}

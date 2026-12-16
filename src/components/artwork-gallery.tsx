@@ -31,6 +31,7 @@ import { RotateButtons } from '@/components/rotate-buttons';
 const ROLE_LABELS: Record<AssetRole, string> = {
   design_reference: 'Design Reference',
   collar_reference: 'Collar Reference',
+  inner_collar_design: 'Inside Collar Design',
   main_crest: 'Main Crest',
   number_reference: 'Number Reference',
   number_reference_home: 'Number Reference — Home',
@@ -59,6 +60,7 @@ const ROLE_ORDER: AssetRole[] = [
   'main_crest',
   'design_reference',
   'collar_reference',
+  'inner_collar_design',
   'number_reference',
   'number_reference_home',
   'number_reference_away',
@@ -212,7 +214,7 @@ function Tile({
             alt={`${title} (${extensionOf(asset.fileName, asset.viewUrl)})`}
             loading="lazy"
             decoding="async"
-            className="block h-auto max-w-full"
+            className="ppc-tile-photo block h-auto max-w-full"
           />
         </div>
       ) : (

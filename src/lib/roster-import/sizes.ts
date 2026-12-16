@@ -208,7 +208,7 @@ export function sizeOptions(field: SizeField, goalie: boolean): readonly string[
 }
 
 function describe(raw: string, value: string): string {
-  return `"${raw.trim()}" → ${value}`;
+  return `"${raw.trim()}" → ${value.replace(/^Senior\s+/, '')}`;
 }
 
 /**
@@ -283,11 +283,11 @@ export function translateSize(
   if (field === 'pantSize') {
     if (goalie) return { kind: 'decide', reason: `a goalie with a skater's pant size ("${text}")`, suggestion: 'Senior Goalie' };
     if (p.group && p.group !== 'senior') {
-      return { kind: 'decide', reason: `"${text}" — pant shells only come in senior sizes` };
+      return { kind: 'decide', reason: `"${text}" — pant shells only come in adult sizes` };
     }
     if (!p.group) {
       if (!opts.bare) return { kind: 'needsBare' };
-      if (opts.bare === 'youth') return { kind: 'decide', reason: `youth "${text}" — pant shells only come in senior sizes` };
+      if (opts.bare === 'youth') return { kind: 'decide', reason: `youth "${text}" — pant shells only come in adult sizes` };
     }
     const v = PANT[p.letter];
     return v ? { kind: 'table', value: v, note: describe(text, v) } : { kind: 'decide', reason: `no ${p.letter} pant shell` };

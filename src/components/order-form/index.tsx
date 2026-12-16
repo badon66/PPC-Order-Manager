@@ -4,7 +4,7 @@ import { formatLong } from '@/lib/dates';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  BRANDING_ADDONS, CAPTAIN_PATCH_STYLE_META, JERSEY_TYPE_LABELS, MAX_DESIGN_REFERENCE_FILES, NAME_STYLE_LABELS, ORDER_MODE_META, PANT_SHELL_TYPE_LABELS, PANT_TOGGLES, SHOULDER_CUT_LABELS, SOCK_TYPE_LABELS, STATUS_META, STATUS_OPTIONS, addonHint, buildAddonsForJerseyType, type AddonKey, TERMS_URL, PLAYER_JERSEY_SIZES, SOCK_SIZES,
+  BRANDING_ADDONS, JERSEY_TYPE_LABELS, MAX_DESIGN_REFERENCE_FILES, NAME_STYLE_LABELS, ORDER_MODE_META, PANT_SHELL_TYPE_LABELS, PANT_TOGGLES, SHOULDER_CUT_LABELS, SOCK_TYPE_LABELS, STATUS_META, STATUS_OPTIONS, addonHint, buildAddonsForJerseyType, type AddonKey, TERMS_URL, PLAYER_JERSEY_SIZES, SOCK_SIZES,
 } from '@/lib/constants';
 import { buildsDiffer, jerseyTypesInUse, orderBuildAddons, perSetShellTypes, perSetSockTypes, setAddons } from '@/lib/order-utils';
 import { buildPartOf } from '@/lib/constants';
@@ -15,7 +15,7 @@ import { formatCad, listPrice } from '@/lib/pricing';
 import { StatusBadge } from '@/components/ui';
 import { COMMENT_SECTIONS, type CommentSection } from '@/lib/types';
 import type {
-  CaptainPatchStyle, ExtraJersey, JerseyTier, JerseyType, KeeperJersey, NameStyle, Order, OrderAsset, OrderMode, PantShellType, RosterEntry, ShoulderCut, SockType, ViewableAsset,
+  ExtraJersey, JerseyTier, JerseyType, KeeperJersey, NameStyle, Order, OrderAsset, OrderMode, PantShellType, RosterEntry, ShoulderCut, SockType, ViewableAsset,
 } from '@/lib/types';
 import { attachAsset, detachAsset, renameAssetGroup, revalidateOrder, saveOrder, saveRoster } from '@/app/orders/actions';
 import { ChoiceGroup, MoneyInput, NumberField, SizeSelect, TextArea, TextField, Toggle } from './fields';
@@ -29,6 +29,7 @@ import { AdditionalLogos } from './additional-logos';
 import { ClientLinkConfig } from './client-link-config';
 import { TierPresets } from './tier-presets';
 import { LacesPicker } from './laces-picker';
+import { CaptainPatches, InnerCollar } from './captain-patches';
 import {
   ModeSwitch, SectionCard, SectionNav, StartChooser, WizardFrame,
   useScrollSpy, type CommentControl, type SectionDef, type ViewMode,
@@ -413,16 +414,17 @@ export function OrderForm({
   const content: Record<string, ReactNode> = {
     team: (
       <>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <TextField label="Team Name" value={draft.teamName} onChange={(v) => set('teamName', v)} placeholder="Enter team name" />
-          <TextField label="Invoice Number" value={draft.invoiceNumber} onChange={(v) => set('invoiceNumber', v)} placeholder="e.g. PPC1801" error={errors.invoiceNumber} warning={warnings.invoiceNumber} />
-          <TextField label="Date Paid" type="date" value={draft.datePaid ?? ''} onChange={(v) => set('datePaid', v || null)} error={errors.datePaid} />
+        {/* Each box is as wide as what goes in it, so the whole section is two rows on a big screen (Keenan, 2026-12-16). */}
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+          <TextField className="w-full sm:w-80" label="Team Name" value={draft.teamName} onChange={(v) => set('teamName', v)} placeholder="Enter team name" />
+          <TextField className="w-full sm:w-40" label="Invoice Number" value={draft.invoiceNumber} onChange={(v) => set('invoiceNumber', v)} placeholder="e.g. PPC1801" error={errors.invoiceNumber} warning={warnings.invoiceNumber} />
+          <TextField className="w-full sm:w-44" label="Date Paid" type="date" value={draft.datePaid ?? ''} onChange={(v) => set('datePaid', v || null)} error={errors.datePaid} />
           {/*
             * KEENAN ONLY. Priced automatically from the tier and quantities
             * (lib/pricing.ts). The field is an override: type a number and
             * that's the deal; clear it and the list price is back.
             */}
-          <div>
+          <div className="w-full sm:w-72">
             <span className="text-xs font-medium text-muted">
               Order Value (CAD, before tax){draft.orderValue === null ? ' — list price' : ' — set by hand'}
             </span>
@@ -466,7 +468,7 @@ export function OrderForm({
               );
             })()}
           </div>
-          <div>
+          <div className="w-full sm:w-64">
             <span className="text-xs font-medium text-muted">Order Status</span>
             <select className="mt-1" value={draft.status} onChange={(e) => set('status', e.target.value as Order['status'])}>
               {STATUS_OPTIONS.map((s) => (
@@ -474,25 +476,27 @@ export function OrderForm({
               ))}
             </select>
           </div>
-          <TextField label="Google Drive Link (optional)" type="url" value={draft.googleDriveLink} onChange={(v) => set('googleDriveLink', v)} placeholder="https://drive.google.com/..." hint="Extra design files or references" error={errors.googleDriveLink} warning={warnings.googleDriveLink} />
-          <TextField label="Estimated Finish Date" type="date" value={draft.estimatedFinishDate ?? ''} onChange={(v) => set('estimatedFinishDate', v || null)} error={errors.estimatedFinishDate} />
+          <TextField className="w-full sm:w-96" label="Google Drive Link (optional)" type="url" value={draft.googleDriveLink} onChange={(v) => set('googleDriveLink', v)} placeholder="https://drive.google.com/..." hint="Extra design files or references" error={errors.googleDriveLink} warning={warnings.googleDriveLink} />
+          <TextField className="w-full sm:w-44" label="Estimated Finish Date" type="date" value={draft.estimatedFinishDate ?? ''} onChange={(v) => set('estimatedFinishDate', v || null)} error={errors.estimatedFinishDate} />
         </div>
-        <Toggle label="Sample order" checked={draft.isSample} onChange={(v) => set('isSample', v)} />
+        <Toggle className="w-full sm:w-64" label="Sample order" checked={draft.isSample} onChange={(v) => set('isSample', v)} />
       </>
     ),
 
     contact: (
       <>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <TextField label="First Name" value={draft.contactFirstName} onChange={(v) => set('contactFirstName', v)} />
-          <TextField label="Last Name" value={draft.contactLastName} onChange={(v) => set('contactLastName', v)} />
-          <TextField label="Email" type="email" value={draft.contactEmail} onChange={(v) => set('contactEmail', v)} />
-          <TextField label="Phone" type="tel" value={draft.contactPhone} onChange={(v) => set('contactPhone', v)} />
-          <TextField label="Street Address" value={draft.shippingStreet} onChange={(v) => set('shippingStreet', v)} />
-          <TextField label="Unit / Secondary" value={draft.shippingSecondary} onChange={(v) => set('shippingSecondary', v)} />
-          <TextField label="City" value={draft.shippingCity} onChange={(v) => set('shippingCity', v)} />
-          <TextField label="Province / State" value={draft.shippingProvince} onChange={(v) => set('shippingProvince', v)} />
-          <TextField label="Postal Code" value={draft.shippingPostal} onChange={(v) => set('shippingPostal', v)} />
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+          <TextField className="w-full sm:w-48" label="First Name" value={draft.contactFirstName} onChange={(v) => set('contactFirstName', v)} />
+          <TextField className="w-full sm:w-48" label="Last Name" value={draft.contactLastName} onChange={(v) => set('contactLastName', v)} />
+          <TextField className="w-full sm:w-72" label="Email" type="email" value={draft.contactEmail} onChange={(v) => set('contactEmail', v)} />
+          <TextField className="w-full sm:w-44" label="Phone" type="tel" value={draft.contactPhone} onChange={(v) => set('contactPhone', v)} />
+        </div>
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+          <TextField className="w-full sm:w-80" label="Street Address" value={draft.shippingStreet} onChange={(v) => set('shippingStreet', v)} />
+          <TextField className="w-full sm:w-40" label="Unit / Secondary" value={draft.shippingSecondary} onChange={(v) => set('shippingSecondary', v)} />
+          <TextField className="w-full sm:w-52" label="City" value={draft.shippingCity} onChange={(v) => set('shippingCity', v)} />
+          <TextField className="w-full sm:w-40" label="Province / State" value={draft.shippingProvince} onChange={(v) => set('shippingProvince', v)} />
+          <TextField className="w-full sm:w-32" label="Postal Code" value={draft.shippingPostal} onChange={(v) => set('shippingPostal', v)} />
         </div>
         <ClientLinkConfig
           enabled={draft.requestClientDetails}
@@ -1058,44 +1062,13 @@ export function OrderForm({
         )}
         <LacesPicker value={draft.lacesStyle} onChange={(v) => set('lacesStyle', v)} />
         <ChoiceGroup<ShoulderCut>
+          className="max-w-xl"
           label="Shoulder Cut" value={draft.shoulderCut} columns={2}
           onChange={(v) => v && set('shoulderCut', v)}
           choices={(Object.keys(SHOULDER_CUT_LABELS) as ShoulderCut[]).map((v) => ({ value: v, label: SHOULDER_CUT_LABELS[v] }))}
         />
-        <Toggle label="Stitch-on shoulder trim" checked={draft.stitchedShoulderTrim} onChange={(v) => set('stitchedShoulderTrim', v)} />
-        <Toggle label="Captain Patches (C's / A's)" checked={draft.hasCaptainPatches} onChange={(v) => set('hasCaptainPatches', v)} />
-        {draft.hasCaptainPatches && (
-          <div className="space-y-3 rounded-lg border border-line bg-surface-2 p-3">
-            <ChoiceGroup<CaptainPatchStyle>
-              label="Captain Patch Style" value={draft.captainPatchStyle} columns={2}
-              onChange={(v) => set('captainPatchStyle', v)}
-              choices={(Object.keys(CAPTAIN_PATCH_STYLE_META) as CaptainPatchStyle[]).map((v) => ({
-                value: v, label: CAPTAIN_PATCH_STYLE_META[v].label, blurb: CAPTAIN_PATCH_STYLE_META[v].blurb,
-              }))}
-            />
-            {/* Home and away are different designs, so each set has its own count. */}
-            {draft.orderMode === 'home_away_set' ? (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <NumberField label="Home set — C's (Captain)" value={draft.captainCQuantity} onChange={(v) => set('captainCQuantity', v)} />
-                <NumberField label="Home set — A's (Alternate)" value={draft.captainAQuantity} onChange={(v) => set('captainAQuantity', v)} />
-                <NumberField label="Away set — C's (Captain)" value={draft.captainAwayCQuantity ?? 0} onChange={(v) => set('captainAwayCQuantity', v)} />
-                <NumberField label="Away set — A's (Alternate)" value={draft.captainAwayAQuantity ?? 0} onChange={(v) => set('captainAwayAQuantity', v)} />
-              </div>
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <NumberField label="Quantity of C's (Captain)" value={draft.captainCQuantity} onChange={(v) => set('captainCQuantity', v)} />
-                <NumberField label="Quantity of A's (Alternate)" value={draft.captainAQuantity} onChange={(v) => set('captainAQuantity', v)} />
-              </div>
-            )}
-            {draft.captainPatchStyle === 'custom_design' && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <AssetGroup orderId={draft.id} role="captain_c" title="C Design" max={2} slotLabels={draft.orderMode === 'home_away_set' ? ['Home C', 'Away C'] : undefined} assets={assets} onAdd={addAsset} onRemove={removeAsset} />
-                <AssetGroup orderId={draft.id} role="captain_a" title="A Design" max={2} slotLabels={draft.orderMode === 'home_away_set' ? ['Home A', 'Away A'] : undefined} assets={assets} onAdd={addAsset} onRemove={removeAsset} />
-              </div>
-            )}
-            <TextArea label="Notes" value={draft.captainPatchNotes} onChange={(v) => set('captainPatchNotes', v)} />
-          </div>
-        )}
+        <Toggle className="w-full sm:w-80" label="Stitch-on shoulder trim" checked={draft.stitchedShoulderTrim} onChange={(v) => set('stitchedShoulderTrim', v)} />
+        <CaptainPatches draft={draft} set={set} roster={roster} onRoster={changeRoster} assets={assets} onAdd={addAsset} onRemove={removeAsset} />
       </>
     ),
 
@@ -1233,23 +1206,27 @@ export function OrderForm({
           onNotesChange={(v) => set('designReferenceNotes', v)}
           onAdd={addAsset} onRemove={removeAsset}
         />
-        <AssetGroup
-          orderId={draft.id} role="collar_reference" title="Collar / Neck Reference"
-          assets={assets} notes={draft.collarReferenceNotes}
-          onNotesChange={(v) => set('collarReferenceNotes', v)}
-          onAdd={addAsset} onRemove={removeAsset}
-        />
-        <AssetGroup
-          orderId={draft.id} role="main_crest" title="Main Crest Logo"
-          assets={assets} notes={draft.mainCrestNotes}
-          onNotesChange={(v) => set('mainCrestNotes', v)}
-          onAdd={addAsset} onRemove={removeAsset}
-        />
+        {/* Side by side on a wide screen: two short groups don't each need a full row. */}
+        <div className="grid items-start gap-4 xl:grid-cols-2">
+          <AssetGroup
+            orderId={draft.id} role="collar_reference" title="Collar / Neck Reference"
+            assets={assets} notes={draft.collarReferenceNotes}
+            onNotesChange={(v) => set('collarReferenceNotes', v)}
+            onAdd={addAsset} onRemove={removeAsset}
+          />
+          <AssetGroup
+            orderId={draft.id} role="main_crest" title="Main Crest Logo"
+            assets={assets} notes={draft.mainCrestNotes}
+            onNotesChange={(v) => set('mainCrestNotes', v)}
+            onAdd={addAsset} onRemove={removeAsset}
+          />
+        </div>
+        <InnerCollar draft={draft} set={set} assets={assets} onAdd={addAsset} onRemove={removeAsset} />
         {/* Rendered once. The old form showed this control twice, in two sections. */}
-        <Toggle label="Shoulder Logos" checked={draft.hasShoulderLogos} onChange={(v) => set('hasShoulderLogos', v)} />
+        <Toggle className="w-full sm:w-80" label="Shoulder Logos" checked={draft.hasShoulderLogos} onChange={(v) => set('hasShoulderLogos', v)} />
         {draft.hasShoulderLogos && (
           <div className="space-y-3 rounded-lg border border-line bg-surface-2 p-3">
-            <Toggle label="Same logo on both shoulders" checked={draft.shoulderLogosSame} onChange={(v) => set('shoulderLogosSame', v)} />
+            <Toggle className="w-full sm:w-80" label="Same logo on both shoulders" checked={draft.shoulderLogosSame} onChange={(v) => set('shoulderLogosSame', v)} />
             {draft.shoulderLogosSame ? (
               <AssetGroup orderId={draft.id} role="shoulder_logo_both" title="Both Shoulders" assets={assets} onAdd={addAsset} onRemove={removeAsset} />
             ) : (
@@ -1429,9 +1406,9 @@ export function OrderForm({
           * captured through the share page fills them in itself and also
           * leaves an approvalRecord, which typing here does not.
           */}
-        <div className="grid gap-4 sm:grid-cols-2">
-          <TextField label="Approved By" value={draft.approvedBy} onChange={(v) => set('approvedBy', v)} placeholder="Name" />
-          <TextField label="Approval Date" type="date" value={draft.approvedDate ?? ''} onChange={(v) => set('approvedDate', v || null)} error={errors.approvedDate} />
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+          <TextField className="w-full sm:w-72" label="Approved By" value={draft.approvedBy} onChange={(v) => set('approvedBy', v)} placeholder="Name" />
+          <TextField className="w-full sm:w-44" label="Approval Date" type="date" value={draft.approvedDate ?? ''} onChange={(v) => set('approvedDate', v || null)} error={errors.approvedDate} />
         </div>
       </>
     ),
@@ -1510,7 +1487,7 @@ export function OrderForm({
   return (
     <AssetSwapContext.Provider value={swapAsset}>
     <div
-      className="space-y-4 pb-24"
+      className="ppc-photos-75 space-y-4 pb-24"
       // Only a signed, still-locked order needs the gate; otherwise no handler
       // runs on every press and keystroke in the form.
       onPointerDownCapture={gateOn ? gateInteraction : undefined}

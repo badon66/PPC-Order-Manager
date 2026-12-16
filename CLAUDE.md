@@ -137,6 +137,33 @@ otherwise. Rules in `src/lib/data/intake-logic.ts`, the write in
 - **Hybrid** is a sublimated tier: Premier's add-ons plus stitched-on logos
   (`alsoOn` in TIER_DEFS — turned on by the preset, never turned off by the
   others). Priced as Premier + the $20 stitched-logo line.
+- **Captain patches: on by default, where they go, who wears them** (Keenan,
+  2026-12-16; `lib/captain-patches.ts`, pure, `tests/order/captain-patches.test.ts`).
+  A NEW order (`blankOrder`) starts with patches on at 1 C + 3 A's (so its
+  list price includes them); stored orders are untouched. `captainPatchPlacement`
+  is `attached` / `loose` / null (not answered). WHO wears them, when attached,
+  IS the roster's Captain / Alternate mark: the form's boxes (one C, one per A —
+  `CaptainPatches` in order-form/captain-patches.tsx) pick from the roster and
+  write `RosterEntry.captaincy` through `assignWearer`; `captainWearerC/A` are
+  typed names used only until a roster says. The team's form asks the same
+  question (`CaptainQuestion`, only when the order has patches and the roster
+  section is shown): their answer rides on the submission (`captainPatches`,
+  `cleanCaptainAnswer`) and reaches the order only when Keenan accepts
+  (`captainPatchOf` in `planAcceptance`: placement, counts for both sets, their
+  note appended once, `captainPatchAnsweredAt`). Both sheets say it in full
+  (`CaptainPlacementLine`, `captainWearers` on the view).
+- **Inside collar** (2026-12-16): `innerCollar` none / text / design, with
+  `innerCollarText` + `innerCollarColor` (the usual: a word in a colour),
+  `innerCollarNotes`, and asset role `inner_collar_design` for a picture.
+  In Logos & Artwork on the form (`InnerCollar`) and on both sheets
+  (`InnerCollarBlock`); a word left over from before a switch never shows.
+- **Form boxes are sized to what goes in them** (2026-12-16): fields take a
+  width (`className="w-full sm:w-40"`) inside a `flex flex-wrap` row, number
+  boxes are capped, notes and choice groups have a max width, a switch on its
+  own line is `sm:w-80`. Don't put a short field back in a half-page grid cell.
+- **Keenan's screens show photos a quarter smaller** (2026-12-16): the order
+  form and his order page carry `ppc-photos-75` (globals.css). The customer's
+  and the factory's sheets don't, and stay full size.
 - **Home/away captain patches are two designs**: `captainC/AQuantity` is the
   home set's and `captainAwayC/AQuantity` the away set's on a home/away order;
   read them through `captainCounts`. Priced in sets per design.
@@ -516,7 +543,7 @@ shows the reason (`DeclinedNote`). Pending means `!acceptedAt && !declinedAt`.
 order, highest value, newest, oldest, recently updated, open notes. Enquiries
 and a pinned stage still lift to the top within any sort.
 
-**Sizes never say "Senior"** on any page: `sizeLabel` (constants.ts) on every
+**Sizes never say "Senior"** — pages, the roster CSV (every route; `storedSize` puts it back on import), the change log, the importer's choices (2026-12-14). An old bare "Senior" sock size reads "Adult". On any page: `sizeLabel` (constants.ts) on every
 size shown — sheets, roster tables, breakdown, spares, keepers, the team's
 dropdowns. Display only; stored values keep "Senior XL".
 

@@ -50,6 +50,7 @@ export async function submitClientForm(
       includesSocks: link.includesSocks,
       includesPantShells: link.includesPantShells,
       extraJerseys: link.extraJerseys,
+      captainPatches: Boolean(link.captainPatches),
     },
     payload,
   );

@@ -104,6 +104,8 @@ export async function loadClientPage(token: string) {
         logos: logoSrc?.logos ?? [],
         inspiration: inspirationSrc?.inspiration ?? [],
         colours: inspirationSrc?.colours ?? '',
+        // Only an answer still waiting for Keenan; once accepted it's on the order, which the form starts from.
+        captainPatches: pendingRoster?.captainPatches,
         contact: contactSrc?.contact,
       }
     : null;

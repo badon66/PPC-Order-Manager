@@ -441,7 +441,22 @@ export const GOALIE_JERSEY_SIZES: readonly string[] = [
  * when one is saved.
  */
 export function sizeLabel(v: string | null | undefined): string {
-  return (v ?? '').replace(/^\s*Senior\s+/i, '').trim();
+  const t = (v ?? '').replace(/^\s*Senior\s+(?=\S)/i, '').trim();
+  // An old sock size was the bare age group. There's no letter to fall back on, so it reads "Adult" — never "Senior".
+  return /^senior$/i.test(t) ? 'Adult' : t;
+}
+
+/**
+ * The other way round: a size as someone reads or types it ("Large", "xl")
+ * back to the one we store ("Senior Large"). Our own CSV comes back without
+ * the "Senior" — this is what lets it round-trip. Anything that isn't one of
+ * `sizes` either way is returned as typed.
+ */
+export function storedSize(v: string | null | undefined, sizes: readonly string[]): string {
+  const typed = (v ?? '').trim();
+  if (!typed || sizes.includes(typed)) return typed;
+  const want = typed.toLowerCase();
+  return sizes.find((s) => s.toLowerCase() === want) ?? sizes.find((s) => sizeLabel(s).toLowerCase() === want) ?? typed;
 }
 
 /** Which jersey sizes a given roster row can choose from. */

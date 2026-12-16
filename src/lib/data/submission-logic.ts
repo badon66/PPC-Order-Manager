@@ -1,7 +1,8 @@
 import type {
   Captaincy, ClientLinkSections, ExtraJersey, RosterAnswer, SubmittedContact, SubmittedInspiration, SubmittedLogo,
-  SubmittedPlayer, SubmittedRosterFile,
+  SubmittedCaptainPatches, SubmittedPlayer, SubmittedRosterFile,
 } from '@/lib/types';
+import { cleanCaptainAnswer } from '@/lib/captain-patches';
 
 /** A file in our own storage: `artwork/<uuid>.ext` in the bucket, `/uploads/<uuid>.ext` locally. */
 export const STORED_FILE = /^(artwork\/|\/uploads\/)[A-Za-z0-9._-]+$/;
@@ -31,6 +32,8 @@ export interface SubmitPayload {
   inspiration: SubmittedInspiration[];
   /** "Your colours", typed on the design page. */
   colours?: string;
+  /** Captain patches: attached or loose, how many — only sent when the order has them and the roster section is shown. */
+  captainPatches?: unknown;
   contact?: SubmittedContact;
   confirmed: boolean;
   /**
@@ -47,6 +50,8 @@ export interface SubmitLink {
   includesSocks: boolean;
   includesPantShells: boolean;
   extraJerseys: number;
+  /** The order has captain patches, so the answer is wanted. */
+  captainPatches?: boolean;
 }
 
 export interface CleanSubmission {
@@ -61,6 +66,7 @@ export interface CleanSubmission {
   inspiration: SubmittedInspiration[];
   /** "Your colours", typed on the design page. */
   colours: string;
+  captainPatches?: SubmittedCaptainPatches;
   contact?: SubmittedContact;
   confirmed: true;
 }
@@ -175,6 +181,9 @@ export function cleanSubmission(
         }
       : undefined;
 
+  // Asked with the roster, and only on an order that has patches.
+  const captainPatches = sec.roster && link.captainPatches ? cleanCaptainAnswer(payload.captainPatches) : undefined;
+
   const contactHasAnything = Boolean(contact && Object.values(contact).some(Boolean));
 
   // Only kept when there's a logos or inspiration section to hang it off of —
@@ -187,7 +196,7 @@ export function cleanSubmission(
   // is exactly who this field is for.
   if (
     !players.length && !rosterFiles.length && !logos.length && !inspiration.length &&
-    !contactHasAnything && !colours && rosterAnswer !== 'later'
+    !contactHasAnything && !colours && !captainPatches && rosterAnswer !== 'later'
   ) {
     return { ok: false, error: 'Add at least one thing before submitting.' };
   }
@@ -215,6 +224,7 @@ export function cleanSubmission(
       logos,
       inspiration,
       colours,
+      ...(captainPatches ? { captainPatches } : {}),
       contact: contactHasAnything ? contact : undefined,
       confirmed: true,
     },
