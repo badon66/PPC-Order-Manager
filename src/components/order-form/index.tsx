@@ -11,6 +11,7 @@ import { buildPartOf } from '@/lib/constants';
 import { tierById, tierPatch, tiersForJerseyType } from '@/lib/constants';
 import { describeSet, extraRowCount, spareCount, newId, offersGoaliePantOption, orderIncludesSocks, rosterSlotCount, setsForMode, syncExtraJerseyDetails } from '@/lib/order-utils';
 import { MAX_KEEPERS_PER_SET, commonJerseySize, goodFreeNumber, keepersOfSet, numberBlankSpares, pruneKeepers, setKeeperCount, takenNumbers } from '@/lib/keepers';
+import type { SalePrices } from '@/lib/types';
 import { formatCad, listPrice } from '@/lib/pricing';
 import { StatusBadge } from '@/components/ui';
 import { COMMENT_SECTIONS, type CommentSection } from '@/lib/types';
@@ -70,7 +71,10 @@ export function OrderForm({
   initialRosters = [],
   rosterFileLinks = {},
   isNew = false,
+  salePrices,
 }: {
+  /** The saved price list (Settings), for the list price beside Order Value. */
+  salePrices: SalePrices;
   initialOrder: Order;
   /** The rows of the roster in use. */
   initialRoster: RosterEntry[];
@@ -429,7 +433,7 @@ export function OrderForm({
               Order Value (CAD, before tax){draft.orderValue === null ? ' — list price' : ' — set by hand'}
             </span>
             {(() => {
-              const lp = listPrice(draft);
+              const lp = listPrice(draft, salePrices);
               return (
                 <>
                   <MoneyInput

@@ -2,7 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BUILD_ADDON_KEYS, TIER_DEFS, buildPartOf, matchesTier, tierById, tierPatch } from '@/lib/constants';
 import { blankOrder, buildsDiffer, captainCounts, customBrandingFiles, jerseyTypesInUse, perSetShellTypes, perSetSockTypes, setAddons, setBuilds, setsForMode } from '@/lib/order-utils';
-import { listPrice } from '@/lib/pricing';
+import { listPrice as priceWith } from '@/lib/pricing';
+import { DEFAULT_SALE_PRICES } from '@/lib/types';
+// The standard price list (what Settings starts from).
+const listPrice = (o: Parameters<typeof priceWith>[0]) => priceWith(o, DEFAULT_SALE_PRICES);
+
 import type { Order } from '@/lib/types';
 
 /*

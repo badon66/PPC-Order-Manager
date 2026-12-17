@@ -7,7 +7,7 @@ import { currentActor, requireRole } from '@/lib/auth';
 import { newId } from '@/lib/order-utils';
 import { expectedCostOf, jobMoneyOf, MONEY_ACTIONS, parseMoney, DISPUTE_REASON_MAX, POWERPLAY_COST, POWERPLAY_DISPUTE, POWERPLAY_KEEP, usd } from '@/lib/factory/money';
 import { isMarkKey } from '@/lib/factory/pool';
-import { paymentsOn } from '@/lib/payments';
+import { paymentsOn, withPayment } from '@/lib/payments';
 import { isFactoryJob } from '@/lib/factory/steps';
 import { cleanLedgerInput, healLedger, type LedgerInput } from '@/lib/finance';
 import { isCalendarDate, today } from '@/lib/dates';
@@ -318,10 +318,9 @@ export async function setCustomerPayment(orderId: string, kind: PaymentKind, on:
   if (state.initialDeposit) have.add('initial_deposit');
   if (state.productionDeposit) have.add('production_deposit');
   if (state.finalPayment) have.add('final_payment');
-  if (on) have.add(kind);
-  else have.delete(kind);
   try {
-    await repo.updateOrder(order.id, { paymentsReceived: PAYMENT_KINDS.filter((k) => have.has(k)) }, actor);
+    // In order: ticking one ticks the ones before it, unticking one unticks the ones after (withPayment).
+    await repo.updateOrder(order.id, { paymentsReceived: withPayment([...have], kind, on) }, actor);
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }

@@ -1,11 +1,11 @@
-import type { CalendarDate } from '@/lib/dates';
+import { addDays, isCalendarDate, type CalendarDate } from '@/lib/dates';
 import { finalPhotosPublicOf } from '@/lib/final-photos';
 import { NOTE_FROM_LABEL, type ArchiveReason, type NoteAnchor, type NoteFrom, type PageNote } from '@/lib/page-notes';
 import type {
   ApprovalRecord, AppSettings, ChangeLogEntry, ClientLinkSections, ClientRosterSubmission, ExtraJersey, Order, OrderAsset, OrderStatus, RosterEntry, RosterVersion, SubmissionChange, SubmittedContact,
 } from '@/lib/types';
-import { COMMENT_AUDIENCES, COMMENT_SECTIONS, DEFAULT_APP_SETTINGS, DEFAULT_CLIENT_LINK_SECTIONS, ROSTER_ANSWER_LABELS } from '@/lib/types';
-import type { CommentAudience, CommentSection, FactoryRates, SectionComment, SheetComment } from '@/lib/types';
+import { COMMENT_AUDIENCES, COMMENT_SECTIONS, DEFAULT_APP_SETTINGS, DEFAULT_CLIENT_LINK_SECTIONS, DEFAULT_SALE_PRICES, ROSTER_ANSWER_LABELS } from '@/lib/types';
+import type { CommentAudience, CommentSection, FactoryRates, SalePrices, SectionComment, SheetComment } from '@/lib/types';
 import { captainPatchOf, wearersLine } from '@/lib/captain-patches';
 import { STATUS_META, awaitingFinish, captaincyLabel, sizeLabel } from '@/lib/constants';
 import { nextHomeAwayClaims } from '@/lib/roster-edit';
@@ -162,7 +162,22 @@ export function healSettings(s: Partial<AppSettings> | null | undefined): AppSet
       // A rate outside 0.5–3 is a typo, not an exchange rate.
       return r !== null && r >= 0.5 && r <= 3 ? r : null;
     })(),
+    salePrices: healSalePrices(s?.salePrices),
   };
+}
+
+/** Each price: the saved number, else the standard one. A price is never blank — an order must always price. */
+export function healSalePrices(p: Partial<SalePrices> | null | undefined): SalePrices {
+  const out = { ...DEFAULT_SALE_PRICES };
+  if (!p) return out;
+  for (const k of Object.keys(out) as Array<keyof SalePrices>) {
+    const v = amountOr(p[k], null);
+    if (v !== null && v <= 100_000) out[k] = v;
+  }
+  // Whole numbers of players / jerseys, and at least 1: "under 0 jerseys" or a bundle for nobody means nothing.
+  out.bundleMinPlayers = Math.max(1, Math.round(out.bundleMinPlayers));
+  out.smallOrderUnder = Math.max(0, Math.round(out.smallOrderUnder));
+  return out;
 }
 
 const amountOr = (v: unknown, fallback: number | null): number | null =>
@@ -288,9 +303,25 @@ export function declineEntry(s: Pick<ClientRosterSubmission, 'orderId' | 'revisi
  * this year" has no date to count by.
  */
 export function stampCompletion(before: Order, patch: Partial<Order>, today: CalendarDate): Partial<Order> {
-  if (!patch.status || patch.completedAt || before.completedAt) return patch;
+  let out = patch;
+  /*
+   * Dates that follow from another (Keenan, 2026-12-17). Each is only a
+   * starting point: a date sent in the same save is "stated otherwise" and
+   * is left alone, and every one can be changed afterwards.
+   *   Production starts the day AFTER it was sent to the factory — set
+   *   again whenever the sent day is set or changed.
+   */
+  const sent = patch.sentToFactoryAt;
+  if (sent && sent !== before.sentToFactoryAt && isCalendarDate(sent) && patch.productionStartDate === undefined) {
+    out = { ...out, productionStartDate: addDays(sent, 1) };
+  }
+  if (!patch.status) return out;
   const crosses = !awaitingFinish(patch.status) && awaitingFinish(before.status);
-  return crosses ? { ...patch, completedAt: today } : patch;
+  if (!crosses) return out;
+  if (!patch.completedAt && !before.completedAt) out = { ...out, completedAt: today };
+  // Production finished the day it shipped — unless a finish date is already there (the factory's, or his own).
+  if (!before.productionFinishDate && patch.productionFinishDate === undefined) out = { ...out, productionFinishDate: today };
+  return out;
 }
 
 /** The history lines an order update produces. Empty when nothing changed. */

@@ -1,21 +1,24 @@
 'use client';
 
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { STATUS_META, STATUS_OPTIONS } from '@/lib/constants';
 import { formatLong, today } from '@/lib/dates';
 import { formatCad, listPrice } from '@/lib/pricing';
-import { paymentsOn } from '@/lib/payments';
+import { paymentsOn, withPayment } from '@/lib/payments';
+import { isFactoryJob } from '@/lib/factory/steps';
+import { ClientLinkConfig } from '@/components/order-form/client-link-config';
+import { CLIENT_LINK_SECTION_META, DEFAULT_CLIENT_LINK_SECTIONS, type ClientLinkSections } from '@/lib/types';
 import { dueUpdates } from '@/lib/data/customer-updates-logic';
 import { upsTrackingUrl } from '@/lib/data/update-mail';
-import { deleteOrder, saveOrder, setKeeperCounts, setOrderArchived } from '@/app/orders/actions';
+import { deleteOrder, quickOrderPhotos, saveOrder, setKeeperCounts, setOrderArchived } from '@/app/orders/actions';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { cleanMoneyText } from '@/components/order-form/fields';
 import { markUpdateSentAction } from '@/app/orders/mark-sent-action';
 import {
   PAYMENT_KINDS, PAYMENT_KIND_LABEL, UPDATE_STAGE_LABEL,
-  type Order, type OrderStatus, type PaymentKind, type UpdateStage,
+  type Order, type OrderStatus, type PaymentKind, type SalePrices, type UpdateStage,
 } from '@/lib/types';
 
 /**
@@ -44,10 +47,245 @@ export type QuickEditOrder = Pick<
   | 'stitchedSublimatedLogos' | 'shoulderCut' | 'hasCaptainPatches' | 'captainCQuantity' | 'captainAQuantity'
   | 'captainAwayCQuantity' | 'captainAwayAQuantity'
   | 'multiPanelSocks' | 'customerEmails' | 'paymentsReceived' | 'contactEmail' | 'archivedAt'
+  | 'shareToken' | 'rosterToken' | 'requestClientDetails' | 'clientLinkSections' | 'requestApproval'
 > & {
   /** How many jerseys Powerplay keeps of each set, in set order (the list itself stays on the server). */
   keeperCounts: number[];
 };
+
+type EditableDate = 'sentToFactoryAt' | 'productionStartDate' | 'productionFinishDate' | 'estimatedFinishDate' | 'datePaid' | 'completedAt';
+
+/** One date in the quick menu. The pencil turns it into a date box; saving writes that one field. */
+function DateRow({
+  label, value, field, orderId, disabled, onSaved,
+}: {
+  label: string; value: string | null; field: EditableDate | null; orderId: string; disabled: boolean; onSaved: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(value ?? '');
+  const [pending, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const save = () =>
+    start(async () => {
+      setError(null);
+      // Typing a year passes through 0002, 0020, 0202: only a whole, sensible date (or an emptied box) is saved.
+      if (text !== '' && !/^20\d\d-\d\d-\d\d$/.test(text)) return setError('Pick a full date.');
+      if (text === (value ?? '')) return setEditing(false);
+      const r = await saveOrder(orderId, { [field as EditableDate]: text || null } as Partial<Order>);
+      if (!r.ok) return setError(r.error ?? Object.values(r.errors ?? {})[0] ?? 'Could not save.');
+      setEditing(false);
+      onSaved();
+    });
+  return (
+    <div className="border-b border-line/50 py-1">
+      <div className="flex items-center justify-between gap-2">
+        <dt className="text-muted">{label}</dt>
+        {editing ? (
+          <dd className="flex items-center gap-1">
+            <input type="date" value={text} onChange={(e) => setText(e.target.value)} aria-label={label} className="!w-auto !py-1 text-sm" />
+            <button type="button" disabled={pending} onClick={save} className="rounded bg-ppc-gold px-2 py-1 text-xs font-bold text-black disabled:opacity-50">{pending ? '…' : 'Save'}</button>
+            <button type="button" disabled={pending} onClick={() => { setEditing(false); setText(value ?? ''); setError(null); }} aria-label="Cancel" className="px-1 text-xs text-muted hover:text-foreground">✕</button>
+          </dd>
+        ) : (
+          <dd className={`flex items-center gap-1.5 ${value ? 'font-semibold' : 'text-muted'}`}>
+            {value ? formatLong(value) : '—'}
+            {field && (
+              <button type="button" disabled={disabled} onClick={() => { setText(value ?? ''); setEditing(true); }} aria-label={`Change ${label}`} title={`Change ${label}`} className="rounded px-1 text-sm text-muted hover:bg-surface hover:text-ppc-gold disabled:opacity-40">✎</button>
+            )}
+          </dd>
+        )}
+      </div>
+      {error && <p className="text-right text-xs font-semibold text-red-300">{error}</p>}
+    </div>
+  );
+}
+
+/** Copy a link; says so for a moment. */
+function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }, () => undefined);
+      }}
+      className="shrink-0 rounded-lg bg-ppc-gold px-2.5 py-1 text-xs font-bold text-black hover:bg-ppc-gold-dim"
+    >
+      {copied ? '✓ Copied' : label}
+    </button>
+  );
+}
+
+/**
+ * The order's three links, each with Copy — the customer's order sheet, the
+ * team's form, the factory's job page — and "Change what the links ask for",
+ * a pop-up on top of this one: the form's switch and sections, and whether
+ * the sheet asks for sign-off.
+ */
+function QuickLinks({ order, onSaved }: { order: QuickEditOrder; onSaved: () => void }) {
+  const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => '');
+  const [editing, setEditing] = useState(false);
+  const sections = order.clientLinkSections ?? DEFAULT_CLIENT_LINK_SECTIONS;
+  const asked = (Object.keys(CLIENT_LINK_SECTION_META) as Array<keyof ClientLinkSections>).filter((k) => sections[k]).map((k) => CLIENT_LINK_SECTION_META[k].label);
+  const factory = isFactoryJob({ status: order.status, sentToFactoryAt: order.sentToFactoryAt, deletedAt: null });
+  const rows: Array<{ key: string; name: string; what: string; url: string | null; off?: string }> = [
+    {
+      key: 'share', name: 'Customer order sheet', url: `${origin}/share/${order.shareToken}`,
+      what: order.requestApproval ? 'They see the whole order and are asked to sign off.' : 'They see the whole order. No sign-off asked.',
+    },
+    {
+      key: 'roster', name: 'Team form', url: `${origin}/roster/${order.rosterToken}`,
+      what: order.requestClientDetails ? (asked.length ? `Asks for: ${asked.join(', ')}.` : 'Switched on, but nothing is ticked.') : '',
+      off: order.requestClientDetails ? undefined : 'Switched off: the link opens to "not active".',
+    },
+    {
+      key: 'factory', name: 'Factory job page', url: factory ? `${origin}/factory/jobs/${order.id}` : null,
+      what: 'Opens with the factory passcode. No prices.',
+      off: factory ? undefined : 'Not a factory job yet: it appears once the order is sent to the factory.',
+    },
+  ];
+  return (
+    <div className="mt-4 rounded-lg border border-line bg-surface-2 p-3" data-testid="quick-links">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-bold uppercase tracking-wide text-muted">Links</span>
+        <button type="button" onClick={() => setEditing(true)} className="rounded-lg border border-line px-2.5 py-1 text-xs font-semibold hover:border-ppc-gold/60 hover:text-ppc-gold">
+          ✎ Change what the links ask for
+        </button>
+      </div>
+      <ul className="grid gap-2 lg:grid-cols-3">
+        {rows.map((r) => (
+          <li key={r.key} className="rounded-lg border border-line bg-surface p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold">{r.name}</span>
+              {r.url && (
+                <span className="flex items-center gap-1.5">
+                  <a href={r.url} target="_blank" rel="noreferrer" className="text-xs font-semibold text-muted hover:text-ppc-gold">Open</a>
+                  <CopyButton text={r.url} />
+                </span>
+              )}
+            </div>
+            {r.off ? <p className="mt-1 text-xs text-amber-200">{r.off}</p> : <p className="mt-1 text-xs text-muted">{r.what}</p>}
+          </li>
+        ))}
+      </ul>
+      {editing && <LinkSettings order={order} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onSaved(); }} />}
+    </div>
+  );
+}
+
+/** The pop-up on top of the quick menu: what the team's form asks for, and whether the sheet asks for sign-off. */
+function LinkSettings({ order, onClose, onSaved }: { order: QuickEditOrder; onClose: () => void; onSaved: () => void }) {
+  const [pending, start] = useTransition();
+  const [enabled, setEnabled] = useState(order.requestClientDetails);
+  const [sections, setSections] = useState<ClientLinkSections>(order.clientLinkSections ?? { ...DEFAULT_CLIENT_LINK_SECTIONS });
+  const [approval, setApproval] = useState(order.requestApproval);
+  const [error, setError] = useState<string | null>(null);
+  const save = () =>
+    start(async () => {
+      setError(null);
+      const r = await saveOrder(order.id, { requestClientDetails: enabled, clientLinkSections: sections, requestApproval: approval });
+      if (!r.ok) return setError(r.error ?? Object.values(r.errors ?? {})[0] ?? 'Could not save.');
+      onSaved();
+    });
+  return (
+    // Above the quick menu (z-50). A click outside or Cancel closes only this one.
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/70 p-3 sm:items-center" onClick={(e) => { e.stopPropagation(); onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-label="What the links ask for" onClick={(e) => e.stopPropagation()} className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-ppc-gold/60 bg-surface p-4 shadow-2xl">
+        <p className="text-base font-bold">What the links ask for</p>
+        <p className="mt-0.5 text-xs text-muted">{order.teamName || 'This order'} · nothing changes until you press Save.</p>
+
+        <div className="mt-4">
+          <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-ppc-gold">Team form</p>
+          <ClientLinkConfig enabled={enabled} sections={sections} rosterToken={order.rosterToken} onEnabledChange={setEnabled} onSectionsChange={setSections} />
+        </div>
+
+        <div className="mt-4">
+          <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-ppc-gold">Customer order sheet</p>
+          <button
+            type="button" role="switch" aria-checked={approval} onClick={() => setApproval(!approval)}
+            className={`flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left text-sm font-semibold ${approval ? 'border-ppc-gold/70 bg-ppc-gold/10 text-ppc-gold' : 'border-line bg-surface-2 text-muted'}`}
+          >
+            <span>Ask the customer to sign off on the sheet</span>
+            <span className={`relative h-5 w-9 shrink-0 rounded-full ${approval ? 'bg-ppc-gold' : 'bg-line'}`}>
+              <span className={`absolute top-0.5 h-4 w-4 rounded-full transition-all ${approval ? 'left-[1.15rem] bg-black' : 'left-0.5 bg-[#6a6a70]'}`} />
+            </span>
+          </button>
+          <p className="mt-1 text-xs text-muted">The sheet always shows the whole order. This adds the approve-and-sign block (it needs a roster first). Once they sign, the order is locked in.</p>
+        </div>
+
+        {error && <p className="mt-3 text-sm font-semibold text-red-300">{error}</p>}
+        <div className="mt-4 flex items-center justify-end gap-2">
+          <button type="button" disabled={pending} onClick={onClose} className="rounded-lg border border-line px-4 py-2 text-sm font-semibold hover:border-ppc-gold/60">Cancel</button>
+          <button type="button" disabled={pending} onClick={save} className="rounded-lg bg-ppc-gold px-4 py-2 text-sm font-bold text-black hover:bg-ppc-gold-dim disabled:opacity-50">{pending ? 'Saving…' : 'Save'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const noSubscribe = () => () => {};
+
+type QuickPhotoItem = Awaited<ReturnType<typeof quickOrderPhotos>>[number];
+
+/**
+ * The order's main picture (its design reference), a decent size, so the
+ * card you double-clicked is recognisable at a glance. Home and away (or
+ * more sets) flip with the buttons, or by clicking the picture. Loaded when
+ * the menu opens.
+ */
+function QuickPhoto({ orderId }: { orderId: string }) {
+  const [photos, setPhotos] = useState<QuickPhotoItem[] | null>(null);
+  const [at, setAt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    quickOrderPhotos(orderId).then((list) => live && setPhotos(list), () => live && setPhotos([]));
+    return () => {
+      live = false;
+    };
+  }, [orderId]);
+  if (photos === null) return <div className="mt-4 h-40 animate-pulse rounded-lg border border-line bg-surface-2" aria-label="Loading the order picture" />;
+  if (photos.length === 0) {
+    return <p className="mt-4 rounded-lg border border-dashed border-line px-3 py-4 text-center text-xs text-muted">No design picture on this order yet. Add one under Logos &amp; Artwork.</p>;
+  }
+  const shown = photos[Math.min(at, photos.length - 1)];
+  const next = () => setAt((i) => (i + 1) % photos.length);
+  return (
+    <div className="mt-4 rounded-lg border border-line bg-surface-2 p-3" data-testid="quick-photo">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-bold uppercase tracking-wide text-muted">Design{shown.label ? ` · ${shown.label}` : ''}</span>
+        {photos.length > 1 && (
+          <span className="flex flex-wrap gap-1" role="group" aria-label="Which picture">
+            {photos.map((p, i) => (
+              <button
+                key={p.id} type="button" aria-pressed={i === at} onClick={() => setAt(i)}
+                className={`rounded border px-2 py-0.5 text-xs font-semibold ${i === at ? 'border-ppc-gold bg-ppc-gold/10 text-ppc-gold' : 'border-line text-muted hover:border-ppc-gold/50'}`}
+              >
+                {p.label || i + 1}
+              </button>
+            ))}
+          </span>
+        )}
+      </div>
+      {/* Whole picture, its own shape, capped so the menu stays a menu. One picture: clicking opens it full size. */}
+      {photos.length > 1 ? (
+        <button type="button" onClick={next} title="Click to flip to the next one" className="block w-full">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={shown.url} alt={`${shown.label || 'Design'} — ${shown.fileName}`} className="mx-auto block max-h-[26rem] max-w-full rounded" />
+        </button>
+      ) : (
+        <a href={shown.url} target="_blank" rel="noreferrer" title="Open full size" className="block">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={shown.url} alt={`Design — ${shown.fileName}`} className="mx-auto block max-h-[26rem] max-w-full rounded" />
+        </a>
+      )}
+      {photos.length > 1 && (
+        <p className="mt-1.5 text-center text-[0.7rem] text-muted">
+          Click the picture to flip · <a href={shown.url} target="_blank" rel="noreferrer" className="font-semibold hover:text-ppc-gold">open full size</a>
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
  * Extra jerseys for Powerplay to keep — one counter per set (Home, Away, …)
@@ -99,7 +337,7 @@ function KeeperPicker({ order }: { order: QuickEditOrder }) {
   );
 }
 
-export function OrderQuickEdit({ order, onClose }: { order: QuickEditOrder; onClose: () => void }) {
+export function OrderQuickEdit({ order, prices, onClose }: { order: QuickEditOrder; prices: SalePrices; onClose: () => void }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [teamName, setTeamName] = useState(order.teamName);
@@ -150,7 +388,7 @@ export function OrderQuickEdit({ order, onClose }: { order: QuickEditOrder; onCl
     });
   }
 
-  const lp = listPrice(order);
+  const lp = listPrice(order, prices);
   const inferred = paymentsOn(order);
 
   useEffect(() => {
@@ -269,18 +507,20 @@ export function OrderQuickEdit({ order, onClose }: { order: QuickEditOrder; onCl
 
   function togglePaid(k: PaymentKind) {
     setPaidTouched(true);
-    setPaid((cur) => (cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k]));
+    // In order, left to right: ticking one ticks the ones before it; unticking one unticks the ones after.
+    setPaid((cur) => withPayment(cur, k, !cur.includes(k)));
   }
 
-  const dates: Array<[string, string | null]> = [
-    ['Created', order.createdAt.slice(0, 10)],
-    ['Signed off', order.approvedDate],
-    ['Sent to factory', order.sentToFactoryAt],
-    ['Production start', order.productionStartDate],
-    ['Production finished', order.productionFinishDate],
-    ['Estimated finish', order.estimatedFinishDate],
-    ['Paid in full', order.datePaid],
-    ['Shipped / completed', order.completedAt],
+  // The third item is the field a pencil edits; none = not editable here (made, and the customer's sign-off).
+  const dates: Array<[string, string | null, EditableDate | null]> = [
+    ['Created', order.createdAt.slice(0, 10), null],
+    ['Signed off', order.approvedDate, null],
+    ['Sent to factory', order.sentToFactoryAt, 'sentToFactoryAt'],
+    ['Production start', order.productionStartDate, 'productionStartDate'],
+    ['Production finished', order.productionFinishDate, 'productionFinishDate'],
+    ['Estimated finish', order.estimatedFinishDate, 'estimatedFinishDate'],
+    ['Paid in full', order.datePaid, 'datePaid'],
+    ['Shipped / completed', order.completedAt, 'completedAt'],
   ];
 
   return (
@@ -297,7 +537,7 @@ export function OrderQuickEdit({ order, onClose }: { order: QuickEditOrder; onCl
           // Any press that isn't the Delete button starts the count over.
           if (deletePresses > 0 && !(e.target as HTMLElement).closest('[data-delete]')) setDeletePresses(0);
         }}
-        className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-line bg-surface p-5 shadow-2xl"
+        className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-xl border border-line bg-surface p-5 shadow-2xl"
       >
         <div className="flex items-start justify-between gap-3">
           <input value={teamName} onChange={(e) => setTeamName(e.target.value)} aria-label="Team name" className="min-w-0 flex-1 !text-lg !font-bold" />
@@ -325,25 +565,26 @@ export function OrderQuickEdit({ order, onClose }: { order: QuickEditOrder; onCl
           </label>
         </div>
 
-        {/* Payments and the factory, side by side. */}
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        {/* Payments (in the order they come in, left to right) and the factory, side by side. */}
+        <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <div className="rounded-lg border border-line bg-surface-2 p-3">
             <div className="text-xs font-bold uppercase tracking-wide text-muted">Payments received</div>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {PAYMENT_KINDS.map((k) => {
+            <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-1.5" role="group" aria-label="Payments received, in order">
+              {PAYMENT_KINDS.flatMap((k, i) => {
                 const on = paid.includes(k);
                 // A guess from where the order sits, shown faint until he ticks. Only
                 // while nothing has been marked: once he has, the ticks are the truth.
                 const implied =
                   !on && !paidTouched && inferred.source === 'inferred' &&
                   inferred[k === 'initial_deposit' ? 'initialDeposit' : k === 'production_deposit' ? 'productionDeposit' : 'finalPayment'];
-                return (
+                const box = (
                   <button
                     key={k}
                     type="button"
+                    aria-pressed={on}
                     onClick={() => togglePaid(k)}
                     title={implied ? 'Looks paid from where the order is — tick to make it official.' : undefined}
-                    className={`rounded-lg border px-3 py-1.5 text-sm font-semibold capitalize ${
+                    className={`flex min-h-[3.25rem] flex-col items-center justify-center rounded-lg border px-2 py-1.5 text-center text-sm font-semibold leading-tight ${
                       on
                         ? 'border-emerald-400 bg-emerald-500/15 text-emerald-200'
                         : implied
@@ -351,13 +592,17 @@ export function OrderQuickEdit({ order, onClose }: { order: QuickEditOrder; onCl
                           : 'border-line bg-surface text-muted hover:border-ppc-gold/60'
                     }`}
                   >
-                    {on ? '✓ ' : implied ? '~ ' : ''}{PAYMENT_KIND_LABEL[k]}
+                    <span className="text-[0.65rem] font-bold uppercase tracking-wide opacity-70">{i + 1} of 3</span>
+                    <span className="capitalize">{on ? '✓ ' : implied ? '~ ' : ''}{PAYMENT_KIND_LABEL[k]}</span>
                   </button>
                 );
+                const arrow = <span key={`${k}-to`} aria-hidden className={`self-center text-lg ${on ? 'text-emerald-300' : 'text-muted'}`}>→</span>;
+                return i < PAYMENT_KINDS.length - 1 ? [box, arrow] : [box];
               })}
             </div>
             <p className="mt-2 text-xs text-muted">
-              Tick what&apos;s actually in. A faint <span className="font-mono">~</span> is a guess from the order&apos;s stage; once you tick anything, only your ticks count.
+              Left to right, in the order they come in. Ticking one ticks the ones before it (no initial deposit on this order? just tick the next one).
+              A faint <span className="font-mono">~</span> is a guess from the order&apos;s stage; once you tick anything, only your ticks count.
             </p>
           </div>
 
@@ -366,24 +611,7 @@ export function OrderQuickEdit({ order, onClose }: { order: QuickEditOrder; onCl
             {order.sentToFactoryAt ? (
               <div className="mt-2 text-sm">
                 <span className="font-semibold text-ppc-gold">Sent off {formatLong(order.sentToFactoryAt)}</span>
-                {/* Wrong day? Fix it here. */}
-                <label className="mt-2 flex items-center gap-2 text-xs text-muted">
-                  Change the day
-                  <input
-                    type="date"
-                    max={today()}
-                    value={factoryDay}
-                    onChange={(e) => setFactoryDay(e.target.value)}
-                    // Saved when you're done with the box, not per keystroke:
-                    // typing a year passes through 0002, 0020, 0202 on the way.
-                    onBlur={() => {
-                      if (/^20\d\d-\d\d-\d\d$/.test(factoryDay) && factoryDay !== order.sentToFactoryAt) {
-                        save({ sentToFactoryAt: factoryDay }, false);
-                      }
-                    }}
-                    className="!w-auto"
-                  />
-                </label>
+                <p className="mt-1 text-xs text-muted">Wrong day? Change it with ✎ beside “Sent to factory” under Dates. Production start follows it.</p>
               </div>
             ) : (
               <>
@@ -451,17 +679,19 @@ export function OrderQuickEdit({ order, onClose }: { order: QuickEditOrder; onCl
           </div>
         )}
 
+        <QuickLinks order={order} onSaved={() => router.refresh()} />
+
         <div className="mt-4 rounded-lg border border-line bg-surface-2 p-3">
           <div className="mb-2 text-xs font-bold uppercase tracking-wide text-muted">Dates</div>
-          <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
-            {dates.map(([label, d]) => (
-              <div key={label} className="flex items-baseline justify-between gap-3 border-b border-line/50 py-1">
-                <dt className="text-muted">{label}</dt>
-                <dd className={d ? 'font-semibold' : 'text-muted'}>{d ? formatLong(d) : '—'}</dd>
-              </div>
+          <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2 lg:grid-cols-3">
+            {dates.map(([label, d, field]) => (
+              <DateRow key={label} label={label} value={d} field={field} orderId={order.id} disabled={pending} onSaved={() => router.refresh()} />
             ))}
           </dl>
+          <p className="mt-2 text-xs text-muted">✎ changes a date. Production starts the day after it&apos;s sent to the factory, and finishes the day it ships, unless you set them yourself.</p>
         </div>
+
+        <QuickPhoto orderId={order.id} />
 
         <KeeperPicker key={order.keeperCounts.join(',')} order={order} />
 

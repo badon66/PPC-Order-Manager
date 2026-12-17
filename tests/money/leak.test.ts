@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { withPayment } from '@/lib/payments';
 import { blankOrder, blankRosterEntry } from '@/lib/order-utils';
-import { factoryViewOf, publicViewOf, rosterLinkView, stampCompletion } from '@/lib/data/logic';
+import { factoryViewOf, healSalePrices, healSettings, publicViewOf, rosterLinkView, stampCompletion } from '@/lib/data/logic';
 import { rosterToCsv } from '@/lib/csv';
 import type { Order } from '@/lib/types';
 
@@ -134,7 +135,12 @@ test('awaitingFinish: a deadline means something only before Shipped', async () 
  * Automatic pricing
  * ------------------------------------------------------------------ */
 
-import { listPrice, orderValueOf } from '@/lib/pricing';
+import { listPrice as priceWith, orderValueOf as valueWith } from '@/lib/pricing';
+import { DEFAULT_SALE_PRICES } from '@/lib/types';
+// The standard price list (what Settings starts from).
+const listPrice = (o: Parameters<typeof priceWith>[0]) => priceWith(o, DEFAULT_SALE_PRICES);
+const orderValueOf = (o: Parameters<typeof valueWith>[0]) => valueWith(o, DEFAULT_SALE_PRICES);
+
 
 function sized(over: Partial<Order>): Order {
   const o = blankOrder();
@@ -220,4 +226,56 @@ test('Premier does not include stitched-on logos: they are a $20-a-jersey add-on
   const withLogos = sized({ stitchedSublimatedLogos: true });
   const line = listPrice(withLogos)!.lines.find((l) => /Stitched/.test(l.label))!;
   assert.equal(line.unit, 20);
+});
+
+test('the price list is a setting: a changed price re-prices, a hand-set value does not move, and a damaged list heals', () => {
+  const o = sized({ sockType: 'sublimated', multiPanelSocks: true });
+  o.sets = [{ ...o.sets[0], sockPairs: 18 }];
+  const mine = { ...DEFAULT_SALE_PRICES, jerseyPremier: 100, sockSublimated: 32, sockMultiPanelExtra: 6 };
+  // 18 × 100 + 18 × (32 + 6)
+  assert.equal(valueWith(o, mine), 1800 + 684);
+  assert.equal(valueWith(o, DEFAULT_SALE_PRICES), 18 * 95 + 18 * 35);
+  assert.equal(valueWith({ ...o, orderValue: 2000 }, mine), 2000);
+  // Small orders and the bundle follow their own settings.
+  const small = sized({});
+  small.sets = [{ ...small.sets[0], playerJerseys: 5, goalieJerseys: 0 }];
+  assert.equal(valueWith(small, { ...DEFAULT_SALE_PRICES, smallOrderExtraPercent: 20 }), 5 * 114);
+  assert.equal(valueWith(small, { ...DEFAULT_SALE_PRICES, smallOrderUnder: 5 }), 5 * 95);
+  const kit = sized({ sockType: 'sublimated', pantShellType: 'sublimated' });
+  kit.sets = [{ ...kit.sets[0], playerJerseys: 10, goalieJerseys: 0, sockPairs: 10, pantShells: 10 }];
+  assert.equal(priceWith(kit, DEFAULT_SALE_PRICES)!.lines.some((l) => /bundle/i.test(l.label)), false);
+  assert.equal(priceWith(kit, { ...DEFAULT_SALE_PRICES, bundleMinPlayers: 10, bundleSaving: 40 })!.lines.find((l) => /bundle/i.test(l.label))!.amount, -400);
+  // Never blank, never negative, never absurd: each falls back to the standard price on its own.
+  const healed = healSalePrices({ jerseyPremier: 110, jerseyLite: -5, jerseyPro: 'lots', sockSublimated: 5_000_000, bundleMinPlayers: 0.2 } as never);
+  assert.deepEqual([healed.jerseyPremier, healed.jerseyLite, healed.jerseyPro, healed.sockSublimated, healed.bundleMinPlayers, healed.captainSet], [110, 75, 140, 30, 1, 20]);
+  assert.deepEqual(healSettings({ howToPay: 'x' }).salePrices, DEFAULT_SALE_PRICES);
+  // Money: the price list is on neither sheet.
+  for (const view of [publicViewOf(o, [], []), factoryViewOf(o, [], [])]) assert.equal(/salePrices|jerseyPremier/.test(JSON.stringify(view)), false);
+});
+
+test('dates that follow: production starts the day after it is sent; it finished the day it shipped, unless already set', () => {
+  const making = { ...blankOrder(), status: 'in_production' as const };
+  // Sent to the factory → production starts the next day (month ends included).
+  assert.equal(stampCompletion(making, { sentToFactoryAt: '2026-12-31' }, '2027-01-05').productionStartDate, '2027-01-01');
+  // Changing the sent day moves it again; saying a start date in the same save wins; the same day again changes nothing.
+  const sent = { ...making, sentToFactoryAt: '2026-12-10' as const, productionStartDate: '2026-12-11' as const };
+  assert.equal(stampCompletion(sent, { sentToFactoryAt: '2026-12-14' }, '2026-12-20').productionStartDate, '2026-12-15');
+  assert.equal(stampCompletion(sent, { sentToFactoryAt: '2026-12-14', productionStartDate: '2026-12-20' }, '2026-12-20').productionStartDate, '2026-12-20');
+  assert.equal(stampCompletion(sent, { sentToFactoryAt: '2026-12-10' }, '2026-12-20').productionStartDate, undefined);
+  assert.equal(stampCompletion(sent, { productionStartDate: '2026-12-18' }, '2026-12-20').productionStartDate, '2026-12-18');
+  // Switched to Shipped → that day is the finish date, when there isn't one.
+  assert.equal(stampCompletion(making, { status: 'shipped' }, '2026-12-17').productionFinishDate, '2026-12-17');
+  assert.equal(stampCompletion({ ...making, productionFinishDate: '2026-12-12' }, { status: 'shipped' }, '2026-12-17').productionFinishDate, undefined);
+  assert.equal(stampCompletion(making, { status: 'shipped', productionFinishDate: '2026-12-15' }, '2026-12-17').productionFinishDate, '2026-12-15');
+  assert.equal(stampCompletion(making, { status: 'waiting_for_final_approval' }, '2026-12-17').productionFinishDate, undefined);
+});
+
+test('payments are ticked in order: one ticks the ones before it, unticking one unticks the ones after', () => {
+  assert.deepEqual(withPayment([], 'production_deposit', true), ['initial_deposit', 'production_deposit']);
+  assert.deepEqual(withPayment([], 'final_payment', true), ['initial_deposit', 'production_deposit', 'final_payment']);
+  assert.deepEqual(withPayment([], 'initial_deposit', true), ['initial_deposit']);
+  const all = withPayment([], 'final_payment', true);
+  assert.deepEqual(withPayment(all, 'final_payment', false), ['initial_deposit', 'production_deposit']);
+  assert.deepEqual(withPayment(all, 'production_deposit', false), ['initial_deposit']);
+  assert.deepEqual(withPayment(all, 'initial_deposit', false), []);
 });

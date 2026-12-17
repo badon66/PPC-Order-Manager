@@ -520,6 +520,26 @@ not the filtered `all`). `/orders?archived=1` lists them; the quick menu
 there says "Bring back to the board". The board's own money panels leave
 archived orders out.
 
+**The quick menu shows the order's picture** (2026-12-17): `QuickPhoto` in
+order-quick-edit.tsx — the design references (one per set), whole, capped at
+26rem tall; Home / Away buttons or a click on the picture flips. Loaded when
+the menu opens (`quickOrderPhotos`), never carried on the board's cards.
+
+**The quick menu, 2026-12-17** (wider: `max-w-5xl`). LINKS: the customer's
+sheet, the team's form and the factory's job page, each with Copy / Open
+(`QuickLinks`), and "Change what the links ask for" — a pop-up ON TOP of the
+menu (`LinkSettings`, z-70) with the form's switch + sections
+(`ClientLinkConfig`) and the sign-off switch; saved on its own Save.
+PAYMENTS are three equal boxes left to right with arrows, kept in order by
+`withPayment` (payments.ts): ticking one ticks the ones before it (orders
+with no initial deposit just tick the next), unticking one unticks the ones
+after — the Finances boxes use the same rule. DATES have a ✎ each
+(`DateRow`; not Created or Signed off) that saves that one field.
+DATES THAT FOLLOW (`stampCompletion` in logic.ts, both stores): production
+start = the day AFTER `sentToFactoryAt`, set again whenever that day is set
+or changed; production finished = the day the order crosses to Shipped, only
+when blank. A date sent in the same save always wins.
+
 **Several email addresses on one order** (2026-12-10): `Order.extraEmails`
 beside `contactEmail`; `recipientsOf` is the list, `recipientOf` the To
 line. The send panel (`Recipients` in send-update-panel.tsx) shows each with
@@ -624,7 +644,9 @@ sections (`flex-col lg:flex-row`), never beside them. Check new pages at 390px.
   only Shipped is in `GATED_STEPS`). The job page's Finished photos panel
   (`components/factory/photos.tsx`) has a slot for each garment on the order
   — per set: jersey front, jersey back, socks, pant shells, only what that
-  set has (`photoSlotsOf`). A photo is a `finished_photo` asset whose
+  set has (`photoSlotsOf`). A REVERSIBLE set's jersey gets four (side 1 and
+  side 2, front and back each; keys `jersey_front/back` + `jersey2_front/back`),
+  by each set's own jersey type. A photo is a `finished_photo` asset whose
   `groupId` is the slot key, uploaded through
   `api/factory/jobs/[id]/upload` (factory cookie, that job only, images
   only) and attached by `attachFactoryPhoto` (slot must be one the order asks
@@ -747,6 +769,16 @@ sections (`flex-col lg:flex-row`), never beside them. Check new pages at 390px.
   CUSTOMER side: three boxes per line (Dep / 50% / Final) = the order's
   `paymentsReceived`, the same ticks as the board's quick menu
   (`setCustomerPayment`).
+- **The price list is a setting** (Keenan, 2026-12-17): `AppSettings.salePrices`
+  (`SalePrices`, CAD; starts from `DEFAULT_SALE_PRICES`, healed by
+  `healSalePrices` — a price is never blank, an emptied box goes back to the
+  standard). Settings → "Sale prices" (`SALE_PRICE_GROUPS`). `lib/pricing.ts`
+  holds the RULES and no number: `listPrice(order, prices)` and
+  `orderValueOf(order, prices)` REQUIRE the prices, so a new caller can't
+  quietly price at the defaults — pass `settings.salePrices` (the board,
+  order page, order form, quick menu, Finances and the factory balance all
+  do). Prices are read live: changing one re-prices every order without a
+  hand-set `orderValue`, old ones included. Money — on no sheet.
 - **Old orders** (`LedgerOrder`) live in `app_settings` row `finance-ledger`
   (`getFinanceLedger` / `saveFinanceLedger`, healed by `healLedger`) — NOT in
   the orders table, so they are never on the board, the queue or the factory's

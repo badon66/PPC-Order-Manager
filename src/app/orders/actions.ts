@@ -9,7 +9,8 @@ import { ORDER_STATUSES } from '@/lib/types';
 import type { Order, OrderAsset, OrderStatus, RosterEntry, ViewableAsset } from '@/lib/types';
 import { newId, setsForMode } from '@/lib/order-utils';
 import { MAX_KEEPERS_PER_SET, commonJerseySize, keepersOfSet, setKeeperCount, takenNumbers } from '@/lib/keepers';
-import { resolveFileUrl } from '@/lib/storage';
+import { resolveAll, resolveFileUrl } from '@/lib/storage';
+import { isPreviewable } from '@/components/file-thumb';
 import { buildImport, toRosterEntries } from '@/lib/roster-import/build';
 import { importContextOf } from '@/lib/roster-import/analyze';
 import { cleanAnalysis, cleanDecisions } from '@/lib/roster-import/validate';
@@ -105,6 +106,8 @@ export async function startNewOrder(): Promise<never> {
 const DATE_FIELDS = [
   'datePaid', 'approvedDate', 'estimatedFinishDate',
   'productionStartDate', 'productionFinishDate',
+  // Editable from the quick menu's Dates block (the pencils).
+  'sentToFactoryAt', 'completedAt',
 ] as const;
 
 /** Fields the form is allowed to write. Anything else is ignored. */
@@ -545,4 +548,30 @@ export async function setKeeperCounts(orderId: string, counts: number[]): Promis
   }
   for (const path of ['/orders', `/orders/${order.id}`, '/factory', `/factory/jobs/${order.id}`]) revalidatePath(path);
   return { ok: true };
+}
+
+/**
+ * The order's main pictures — its design references, one per set — for the
+ * board's quick menu. Asked for when the menu opens, not carried on every
+ * card: the board would otherwise sign a link for every order on it.
+ * Read-only; the links expire like every other artwork link.
+ */
+export async function quickOrderPhotos(orderId: string): Promise<Array<{ id: string; label: string; url: string; fileName: string }>> {
+  await requireRole('staff');
+  const bundle = await repo.getOrder(String(orderId ?? ''));
+  if (!bundle || bundle.order.deletedAt) return [];
+  const refs = bundle.assets
+    .filter((a) => a.role === 'design_reference' && isPreviewable(a.fileName))
+    .sort((a, b) => a.slot - b.slot);
+  const sets = bundle.order.sets;
+  const signed = await resolveAll(refs);
+  return signed
+    .filter((a) => a.resolvedUrl)
+    .map((a, i) => ({
+      id: a.id,
+      // The slot is the set it was uploaded for (Home, Away…); past the sets it's just another picture.
+      label: sets.length > 1 && sets[a.slot] ? sets[a.slot].label.replace(/\s+set$/i, '') : refs.length > 1 ? `Picture ${i + 1}` : '',
+      url: a.resolvedUrl,
+      fileName: a.fileName,
+    }));
 }

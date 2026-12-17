@@ -113,7 +113,70 @@ export interface AppSettings {
   factoryFlagAt: number;
   /** 1 USD in CAD, for Keenan's currency switch. null = not set (USD only). */
   usdToCad: number | null;
+  /** What Powerplay sells each thing for, CAD — the list price every order is priced from. KEENAN ONLY — lib/pricing.ts. */
+  salePrices: SalePrices;
 }
+
+/**
+ * The price list (CAD, before tax). Every order without a hand-set value is
+ * priced from these, live — so changing one re-prices every such order.
+ * Money: never on a sheet, never sent to the factory.
+ */
+export interface SalePrices {
+  /** Per jersey, by build tier. Hybrid is the jersey alone: its stitched-on logos are their own line. */
+  jerseyLite: number;
+  jerseyPremier: number;
+  jerseyHybrid: number;
+  jerseyReversible: number;
+  jerseyElite: number;
+  jerseyPro: number;
+  /** Per pair. */
+  sockSublimated: number;
+  sockReversible: number;
+  sockEmbroidered: number;
+  /** Added to a pair for pro cut, multi-panel socks. */
+  sockMultiPanelExtra: number;
+  /** Per pant shell. */
+  shellSublimated: number;
+  shellEmbroidered: number;
+  /** Per jersey: stitched twill logos on a sublimated body. */
+  stitchedLogos: number;
+  /** Per jersey: rounded shoulders on Elite (included on every other build). */
+  roundedShouldersElite: number;
+  /** One set of captain patches (1 C + 3 A). */
+  captainSet: number;
+  /** Taken off per player who gets jersey + socks + shells… */
+  bundleSaving: number;
+  /** …once this many players get the whole kit. */
+  bundleMinPlayers: number;
+  /** Fewer jerseys than this is a small order… */
+  smallOrderUnder: number;
+  /** …and every jersey costs this many percent more. */
+  smallOrderExtraPercent: number;
+}
+
+/** The price list as of 2 October 2026 (Powerplay_Pricing_Reference.md). What Settings starts from. */
+export const DEFAULT_SALE_PRICES: SalePrices = {
+  jerseyLite: 75,
+  jerseyPremier: 95,
+  jerseyHybrid: 95,
+  jerseyReversible: 130,
+  jerseyElite: 120,
+  jerseyPro: 140,
+  sockSublimated: 30,
+  sockReversible: 30,
+  sockEmbroidered: 35,
+  sockMultiPanelExtra: 5,
+  shellSublimated: 55,
+  shellEmbroidered: 65,
+  stitchedLogos: 20,
+  roundedShouldersElite: 4,
+  captainSet: 20,
+  bundleSaving: 35,
+  bundleMinPlayers: 16,
+  smallOrderUnder: 8,
+  smallOrderExtraPercent: 50,
+};
 
 export interface FactoryRates {
   sublimatedJersey: number | null;
@@ -144,6 +207,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   },
   factoryFlagAt: 100,
   usdToCad: null,
+  salePrices: DEFAULT_SALE_PRICES,
 };
 
 export const ORDER_MODES = ['single_set', 'home_away_set', 'multiple_sets'] as const;

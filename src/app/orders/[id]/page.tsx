@@ -287,7 +287,7 @@ export default async function OrderDetail({ params }: { params: Promise<{ id: st
           <StageNow
             summary={stage}
             payments={paymentsOn(order)}
-            valueLabel={formatCad(orderValueOf(order))}
+            valueLabel={formatCad(orderValueOf(order, settings.salePrices))}
             productionStart={order.productionStartDate}
             productionFinish={order.productionFinishDate}
           />
@@ -358,8 +358,8 @@ export default async function OrderDetail({ params }: { params: Promise<{ id: st
           <Field label="Invoice Number">{order.invoiceNumber}</Field>
           {/* Keenan's page only. Never on /share. */}
           <Field label={isOverridden(order) ? 'Order Value (set by hand)' : 'Order Value (list price)'}>
-            <span title={listPrice(order)?.lines.map((l) => `${l.qty} × ${l.label} @ ${formatCad(l.unit)}`).join('\n')}>
-              {formatCad(orderValueOf(order))}
+            <span title={listPrice(order, settings.salePrices)?.lines.map((l) => `${l.qty} × ${l.label} @ ${formatCad(l.unit)}`).join('\n')}>
+              {formatCad(orderValueOf(order, settings.salePrices))}
             </span>
           </Field>
           <Field label="Date Paid">{formatLong(order.datePaid)}</Field>

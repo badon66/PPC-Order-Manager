@@ -3,7 +3,8 @@
 import { revalidatePath } from 'next/cache';
 import { repo } from '@/lib/data';
 import { currentActor, requireRole } from '@/lib/auth';
-import { DEFAULT_APP_SETTINGS, type FactoryRates } from '@/lib/types';
+import { healSalePrices } from '@/lib/data/logic';
+import { DEFAULT_APP_SETTINGS, DEFAULT_SALE_PRICES, type FactoryRates, type SalePrices } from '@/lib/types';
 
 export async function saveSettingsAction(formData: FormData): Promise<void> {
   await requireRole('staff');
@@ -17,6 +18,13 @@ export async function saveSettingsAction(formData: FormData): Promise<void> {
   };
   const factoryRates = { ...DEFAULT_APP_SETTINGS.factoryRates };
   for (const k of Object.keys(factoryRates) as Array<keyof FactoryRates>) factoryRates[k] = num(`rate_${k}`);
+  // The price list. A box left empty (or holding something that isn't an amount) goes back to the standard price:
+  // a price is never blank, or orders would stop pricing.
+  const typed: Partial<SalePrices> = {};
+  for (const k of Object.keys(DEFAULT_SALE_PRICES) as Array<keyof SalePrices>) {
+    const v = num(`price_${k}`);
+    if (v !== null) typed[k] = v;
+  }
   await repo.saveSettings(
     {
       howToPay: str('howToPay'),
@@ -27,11 +35,15 @@ export async function saveSettingsAction(formData: FormData): Promise<void> {
       factoryRates,
       factoryFlagAt: num('factoryFlagAt') ?? DEFAULT_APP_SETTINGS.factoryFlagAt,
       usdToCad: num('usdToCad'),
+      salePrices: healSalePrices(typed),
     },
     actor,
   );
   revalidatePath('/settings');
   revalidatePath('/balance');
+  // The price list re-prices every order without a hand-set value, wherever a value shows.
+  revalidatePath('/orders', 'layout');
+  revalidatePath('/finances');
 }
 
 /** Just the USD → CAD rate, from the switch on the factory balance page. */

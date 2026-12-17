@@ -12,7 +12,7 @@ import type { QuickEditOrder } from '@/components/order-quick-edit';
 import { StageMeter } from '@/components/stage-track';
 import { Button, Card, EmptyState, StatusBadge, WebsiteBadge } from '@/components/ui';
 import { NewOrderButton } from '@/components/new-order-button';
-import type { Order, OrderStatus, RosterEntry } from '@/lib/types';
+import type { Order, OrderStatus, RosterEntry, SalePrices } from '@/lib/types';
 import { FACTORY_ACTIONS, FACTORY_STEP_LABEL, factoryActivityOf, isFactoryJob } from '@/lib/factory/steps';
 import { balanceTotals, jobMoneyOf, usd } from '@/lib/factory/money';
 import { poolStateOf } from '@/lib/factory/pool';
@@ -137,14 +137,21 @@ function quickEditOf(o: Order): QuickEditOrder {
     paymentsReceived: o.paymentsReceived,
     archivedAt: o.archivedAt,
     contactEmail: o.contactEmail,
+    shareToken: o.shareToken,
+    rosterToken: o.rosterToken,
+    requestClientDetails: o.requestClientDetails,
+    clientLinkSections: o.clientLinkSections,
+    requestApproval: o.requestApproval,
     keeperCounts: o.sets.map((_, i) => (o.keeperJerseys ?? []).filter((k) => k.setIndex === i).length),
   };
 }
 
 function OrderCard({
-  order, roster, now, notes = 0, factoryNew = 0, factoryStep = null,
+  order, roster, now, prices, notes = 0, factoryNew = 0, factoryStep = null,
 }: {
   order: Order; roster: RosterEntry[]; now: string; notes?: number;
+  /** The saved price list (Settings): what an order without a hand-set value is priced from. */
+  prices: SalePrices;
   /** Factory moves Keenan hasn't cleared. */
   factoryNew?: number;
   /** Where the factory says the job is at. */
@@ -176,7 +183,7 @@ function OrderCard({
         : 'bg-ppc-gold text-black';
 
   return (
-    <OrderCardShell order={quickEditOf(order)}>
+    <OrderCardShell order={quickEditOf(order)} prices={prices}>
     <Card className="flex h-full flex-col p-4 transition-colors hover:border-ppc-gold/50">
       <div className="flex items-start justify-between gap-3">
         <h3 className="text-base font-bold leading-tight">{order.teamName || 'Untitled order'}</h3>
@@ -263,7 +270,7 @@ function OrderCard({
         {shipTo && <Row label="Ship To" value={shipTo} />}
         {/* Keenan's board only. This card never renders on a public page. */}
         {STATUS_META[order.status].order >= STATUS_META.design_talk.order && (
-          <Row label={isOverridden(order) ? 'Value (set)' : 'Value'} value={formatCad(orderValueOf(order))} />
+          <Row label={isOverridden(order) ? 'Value (set)' : 'Value'} value={formatCad(orderValueOf(order, prices))} />
         )}
       </dl>
 
@@ -510,7 +517,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const now = today();
 
   // Archived orders are hidden from the board (the quick menu's Archive); `?archived=1` shows them instead.
-  const everything = await repo.listOrders({ status: 'all', includeCompleted: true, search });
+  const [everything, settings] = await Promise.all([repo.listOrders({ status: 'all', includeCompleted: true, search }), repo.getSettings()]);
+  const prices = settings.salePrices;
   const showArchived = sp.archived === '1';
   const archivedCount = everything.filter((o) => o.archivedAt).length;
   const all = everything.filter((o) => Boolean(o.archivedAt) === showArchived);
@@ -532,13 +540,13 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
    *              that isn't finished yet: it's sold, it's being made, it
    *              counts for the year it's being made in
    */
-  const priced = (o: Order) => orderValueOf(o) ?? 0;
+  const priced = (o: Order) => orderValueOf(o, prices) ?? 0;
   const open = all.filter((o) => statusBucket(o.status) !== 'completed');
   const pipeline = open.filter((o) => STATUS_META[o.status].order >= PRICED_FROM);
   const confirmed = pipeline.filter(hasDeposit);
   const pipelineTotal = pipeline.reduce((n, o) => n + priced(o), 0);
   const confirmedTotal = confirmed.reduce((n, o) => n + priced(o), 0);
-  const unpriced = pipeline.filter((o) => orderValueOf(o) === null).length;
+  const unpriced = pipeline.filter((o) => orderValueOf(o, prices) === null).length;
   const yearStart = `${now.slice(0, 4)}-01-01`;
   const ytdDone = all.filter((o) => o.status === 'completed' && (o.completedAt ?? '') >= yearStart);
   const ytdMaking = open.filter((o) => STATUS_META[o.status].order >= STATUS_META.in_production.order);
@@ -657,7 +665,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     switch (sort) {
       case 'due': r = byDue(a.order, b.order); break;
       case 'biggest': r = jerseysOf(b) - jerseysOf(a); break;
-      case 'value': r = (orderValueOf(b.order) ?? -1) - (orderValueOf(a.order) ?? -1); break;
+      case 'value': r = (orderValueOf(b.order, prices) ?? -1) - (orderValueOf(a.order, prices) ?? -1); break;
       case 'newest': r = b.order.createdAt.localeCompare(a.order.createdAt); break;
       case 'oldest': r = a.order.createdAt.localeCompare(b.order.createdAt); break;
       case 'updated': r = b.order.updatedAt.localeCompare(a.order.updatedAt); break;
@@ -884,6 +892,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
               order={order}
               roster={roster}
               now={now}
+              prices={prices}
               notes={noteCounts[order.id] ?? 0}
               factoryNew={factoryByOrder.get(order.id)?.unread ?? 0}
               factoryStep={factoryByOrder.get(order.id)?.state.step ? FACTORY_STEP_LABEL[factoryByOrder.get(order.id)!.state.step!] : null}

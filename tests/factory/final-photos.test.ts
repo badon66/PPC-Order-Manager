@@ -161,3 +161,24 @@ test('several addresses on one order: ticks choose among the linked ones, and on
   assert.equal(JSON.stringify(publicViewOf(full, [], [])).includes('treasurer-secret'), false);
   assert.equal(JSON.stringify(factoryViewOf(full, [], [])).includes('treasurer-secret'), false);
 });
+
+test('a reversible jersey is two jerseys in one: four photo spots a set; every other build stays at two', () => {
+  const set = (label: string, over: Record<string, unknown> = {}) => ({ label, playerJerseys: 15, goalieJerseys: 1, sockPairs: 0, pantShells: 0, extraJerseys: 0, extraSockPairs: 0, extraPantShells: 0, extrasNotes: '', notes: '', ...over });
+  const jerseySpots = (o: Parameters<typeof photoSlotsOf>[0]) => photoSlotsOf(o).filter((s) => /jersey/i.test(s.label));
+  // One set of reversibles: 4.
+  const rev = { jerseyType: 'reversible_sublimated' as const, sets: [set('Single Set')] } as unknown as Order;
+  assert.deepEqual(jerseySpots(rev).map((s) => s.label), ['Jersey, side 1 — front', 'Jersey, side 1 — back', 'Jersey, side 2 — front', 'Jersey, side 2 — back']);
+  // Side 1 keeps the plain keys, so a photo already uploaded stays where it was.
+  assert.deepEqual(jerseySpots(rev).map((s) => s.key), ['0:jersey_front', '0:jersey_back', '0:jersey2_front', '0:jersey2_back']);
+  // Two sets of sublimated: 4 (two each). Two sets of reversible: 8.
+  for (const [type, n] of [['sublimated', 4], ['embroidered', 4], ['reversible_sublimated', 8]] as const) {
+    assert.equal(jerseySpots({ jerseyType: type, sets: [set('Home Set'), set('Away Set')] } as unknown as Order).length, n, type);
+  }
+  // Sets built differently: each set by its own type.
+  const mixed = { jerseyType: 'sublimated' as const, sets: [set('Home Set'), set('Away Set', { jerseyType: 'reversible_sublimated' })] } as unknown as Order;
+  assert.deepEqual(jerseySpots(mixed).map((s) => s.key), ['0:jersey_front', '0:jersey_back', '1:jersey_front', '1:jersey_back', '1:jersey2_front', '1:jersey2_back']);
+  // Submit waits for all four.
+  const two = [{ role: 'finished_photo' as const, groupId: '0:jersey_front' }, { role: 'finished_photo' as const, groupId: '0:jersey_back' }];
+  assert.equal(photoProgressOf(rev, two, finalPhotosOf([])).ready, false);
+  assert.equal(photoProgressOf(rev, [...two, { role: 'finished_photo' as const, groupId: '0:jersey2_front' }, { role: 'finished_photo' as const, groupId: '0:jersey2_back' }], finalPhotosOf([])).ready, true);
+});

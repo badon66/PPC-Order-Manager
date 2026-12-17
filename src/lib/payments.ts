@@ -1,5 +1,5 @@
 import { STATUS_META } from './constants';
-import { PAYMENT_KIND_LABEL, type Order, type PaymentKind } from './types';
+import { PAYMENT_KINDS, PAYMENT_KIND_LABEL, type Order, type PaymentKind } from './types';
 
 /**
  * What's been paid on an order. KEENAN ONLY (money rule, CLAUDE.md).
@@ -76,4 +76,17 @@ export function paymentLabel(state: Pick<PaymentState, 'initialDeposit' | 'produ
   if (state.productionDeposit) return 'Deposits in';
   if (state.initialDeposit) return 'Deposit in';
   return 'Nothing paid yet';
+}
+
+/**
+ * Tick or untick one payment, keeping the three in order (Keenan,
+ * 2026-12-17): they come in left to right — initial deposit, pre-production
+ * deposit, final payment — and plenty of orders skip the initial deposit. So
+ * ticking one ticks everything before it (final payment in = it's all in),
+ * and unticking one unticks everything after it (no deposit = no final).
+ */
+export function withPayment(have: readonly PaymentKind[], kind: PaymentKind, on: boolean): PaymentKind[] {
+  const at = PAYMENT_KINDS.indexOf(kind);
+  if (at < 0) return PAYMENT_KINDS.filter((k) => have.includes(k));
+  return PAYMENT_KINDS.filter((k, i) => (on ? have.includes(k) || i <= at : have.includes(k) && i < at));
 }

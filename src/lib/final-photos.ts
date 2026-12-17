@@ -34,20 +34,37 @@ export interface PhotoSlot {
 
 const count = (...n: Array<number | undefined>) => n.reduce<number>((t, v) => t + (v || 0), 0);
 
+/** What the slots are worked out from: the sets, and the order's jersey type (a later set may carry its own). */
+export type PhotoOrder = Pick<Order, 'sets'> & { jerseyType?: Order['jerseyType'] };
+
 /**
  * The photos an order asks for: for each set, the jersey front and back, the
  * socks, the pant shells — only what that set actually has. A one-set order
  * drops the set's name ("Jersey — front").
+ *
+ * A REVERSIBLE jersey is two jerseys in one (Keenan, 2026-12-17): it gets
+ * four photos — front and back of each side. Side 1 keeps the plain keys, so
+ * photos uploaded before this still sit where they were. The type is each
+ * set's own (the same rule as `setBuilds`: a later set's type when it has
+ * one, else the order's).
  */
-export function photoSlotsOf(o: Pick<Order, 'sets'>): PhotoSlot[] {
+export function photoSlotsOf(o: PhotoOrder): PhotoSlot[] {
   const sets = o.sets ?? [];
   const out: PhotoSlot[] = [];
   sets.forEach((s, i) => {
     const name = sets.length > 1 ? `${(s.label || `Set ${i + 1}`).replace(/\s+set$/i, '')} ` : '';
     const cap = (t: string) => (name ? `${name}${t}` : t.charAt(0).toUpperCase() + t.slice(1));
     if (count(s.playerJerseys, s.goalieJerseys, s.extraJerseys) > 0) {
-      out.push({ key: `${i}:jersey_front`, label: `${cap('jersey')} — front` });
-      out.push({ key: `${i}:jersey_back`, label: `${cap('jersey')} — back` });
+      const type = i > 0 && s.jerseyType ? s.jerseyType : o.jerseyType ?? null;
+      if (type === 'reversible_sublimated') {
+        out.push({ key: `${i}:jersey_front`, label: `${cap('jersey')}, side 1 — front` });
+        out.push({ key: `${i}:jersey_back`, label: `${cap('jersey')}, side 1 — back` });
+        out.push({ key: `${i}:jersey2_front`, label: `${cap('jersey')}, side 2 — front` });
+        out.push({ key: `${i}:jersey2_back`, label: `${cap('jersey')}, side 2 — back` });
+      } else {
+        out.push({ key: `${i}:jersey_front`, label: `${cap('jersey')} — front` });
+        out.push({ key: `${i}:jersey_back`, label: `${cap('jersey')} — back` });
+      }
     }
     if (count(s.sockPairs, s.extraSockPairs) > 0) out.push({ key: `${i}:socks`, label: cap('socks') });
     if (count(s.pantShells, s.extraPantShells) > 0) out.push({ key: `${i}:shells`, label: cap('pant shells') });
@@ -131,7 +148,7 @@ export interface PhotoProgress {
   open: boolean;
 }
 
-export function photoProgressOf(o: Pick<Order, 'sets'>, assets: Array<Pick<OrderAsset, 'role' | 'groupId'>>, state: FinalPhotosState): PhotoProgress {
+export function photoProgressOf(o: PhotoOrder, assets: Array<Pick<OrderAsset, 'role' | 'groupId'>>, state: FinalPhotosState): PhotoProgress {
   const have = photosBySlot(assets);
   const slots = photoSlotsOf(o).map((s) => ({ ...s, has: have.has(s.key), skipped: !have.has(s.key) && state.skipped.includes(s.key) }));
   const missing = slots.filter((s) => !s.has && !s.skipped).length;
@@ -163,7 +180,7 @@ export interface FinalPhotosPublic {
   photos: Array<{ assetId: string; label: string }>;
 }
 
-export function finalPhotosPublicOf(o: Pick<Order, 'sets'>, assets: Array<Pick<OrderAsset, 'id' | 'role' | 'groupId'>>, history: ChangeLogEntry[]): FinalPhotosPublic | null {
+export function finalPhotosPublicOf(o: PhotoOrder, assets: Array<Pick<OrderAsset, 'id' | 'role' | 'groupId'>>, history: ChangeLogEntry[]): FinalPhotosPublic | null {
   const state = finalPhotosOf(history);
   if (!state.submission) return null;
   const have = photosBySlot(assets);

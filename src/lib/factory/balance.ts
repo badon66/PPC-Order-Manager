@@ -30,7 +30,7 @@ export function balanceRowOf(order: Order, card: FactoryJobCard, settings: AppSe
     order: { id: order.id, teamName: order.teamName, invoiceNumber: order.invoiceNumber, status: order.status, sentToFactoryAt: order.sentToFactoryAt },
     card,
     check: card.money.cost === null ? { kind: 'none' } : costCheck(card.money.cost, expected, Math.round(settings.factoryFlagAt * 100)),
-    profit: profitOf(orderValueOf(order), card.money.total, settings.usdToCad),
+    profit: profitOf(orderValueOf(order, settings.salePrices), card.money.total, settings.usdToCad),
   };
 }
 

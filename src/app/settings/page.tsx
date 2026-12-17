@@ -2,11 +2,13 @@ import { repo } from '@/lib/data';
 import { Button, Section } from '@/components/ui';
 import { saveSettingsAction } from './actions';
 import { RATE_LABEL } from '@/lib/factory/money';
+import { SALE_PRICE_GROUPS } from '@/lib/pricing';
+import { DEFAULT_SALE_PRICES } from '@/lib/types';
 import type { FactoryRates } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
-/** The customer emails' wording, and the factory's standard rates. Written once, edited here. */
+/** The customer emails' wording, the price list, and the factory's standard rates. Written once, edited here. */
 export default async function SettingsPage() {
   const s = await repo.getSettings();
   return (
@@ -36,6 +38,35 @@ export default async function SettingsPage() {
             <Button type="submit" variant="primary">Save settings</Button>
           </div>
         </Section>
+
+        <div className="mt-5">
+          <Section title="Sale prices">
+            <p className="text-sm text-muted">
+              What you sell each thing for, in Canadian dollars before tax. Every order&apos;s list price is worked out from these.
+              Only you see this. Changing a price re-prices every order that doesn&apos;t have a value set by hand, old ones included,
+              so set the order value by hand on any order you quoted at a different price. An empty box goes back to the standard price.
+            </p>
+            {SALE_PRICE_GROUPS.map((g) => (
+              <div key={g.title} className="mt-4">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-ppc-gold">{g.title}</h3>
+                <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                  {g.fields.map((f) => (
+                    <div key={f.key}>
+                      <label className="text-xs font-medium text-muted" htmlFor={`price_${f.key}`}>{f.label} · {f.unit ?? 'CAD'}</label>
+                      <input
+                        id={`price_${f.key}`} name={`price_${f.key}`} type="text" inputMode="decimal" className="mt-1 w-full"
+                        defaultValue={s.salePrices[f.key]} placeholder={String(DEFAULT_SALE_PRICES[f.key])}
+                      />
+                      {s.salePrices[f.key] !== DEFAULT_SALE_PRICES[f.key] && <p className="mt-0.5 text-[0.7rem] text-muted">standard: {DEFAULT_SALE_PRICES[f.key]}</p>}
+                    </div>
+                  ))}
+                </div>
+                {g.hint && <p className="mt-1.5 text-xs text-muted">{g.hint}</p>}
+              </div>
+            ))}
+            <div className="mt-4"><Button type="submit" variant="primary">Save settings</Button></div>
+          </Section>
+        </div>
 
         <div className="mt-5">
           <Section title="Factory costs">

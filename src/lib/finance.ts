@@ -1,5 +1,6 @@
 import { STATUS_META } from './constants';
 import { paymentLabel, paymentsOn } from './payments';
+import { DEFAULT_SALE_PRICES, type SalePrices } from './types';
 import { orderValueOf } from './pricing';
 import { expectedCostOf, parseMoney, type ExpectedLine, type JobMoney } from './factory/money';
 import { healMarks, healPayments, type PaidMark, type PaidMarks, orderDay, type PoolPayment } from './factory/pool';
@@ -185,8 +186,9 @@ export function profitCents(invoice: number | null, factoryTotalUsd: number | nu
 }
 
 /* `kept`: Keenan checked the price and kept the factory's cost as it stands. */
-export function rowOfOrder(o: Order, money: JobMoney, usdToCad: number | null, rates?: FactoryRates, paidMark: PaidMark | null = null): FinanceRow {
-  const value = orderValueOf(o);
+export function rowOfOrder(o: Order, money: JobMoney, usdToCad: number | null, rates?: FactoryRates, paidMark: PaidMark | null = null, prices: SalePrices = DEFAULT_SALE_PRICES): FinanceRow {
+  // `prices`: the saved price list (the loader always passes it; the default is the standard list, for tests).
+  const value = orderValueOf(o, prices);
   const invoice = value === null ? null : toCents(value);
   const state = paymentsOn(o);
   let customerPaid: number | null = null;

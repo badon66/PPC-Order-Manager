@@ -15,7 +15,7 @@ export default async function EditOrderPage({
 }) {
   const { id } = await params;
   const { start } = await searchParams;
-  const bundle = await repo.getOrder(id);
+  const [bundle, settings] = await Promise.all([repo.getOrder(id), repo.getSettings()]);
   if (!bundle) notFound();
 
   // Artwork lives in a private bucket, so the stored value is a key. Sign it
@@ -47,6 +47,7 @@ export default async function EditOrderPage({
         initialRosters={bundle.rosters}
         rosterFileLinks={rosterFileLinks}
         isNew={start === '1'}
+        salePrices={settings.salePrices}
       />
     </div>
   );
