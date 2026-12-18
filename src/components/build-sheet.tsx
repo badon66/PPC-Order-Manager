@@ -729,6 +729,7 @@ export function RosterSection({
                 <td className="py-2 text-amber-200">
                   {sheet.sets.length > 1 ? `Copy of the ${sheet.sets[k.setIndex]?.label ?? 'set'}. ` : ''}
                   Hold at the facility for Powerplay. Not for the team.
+                  {k.notes?.trim() && <span className="mt-0.5 block whitespace-pre-wrap text-foreground">Note: {k.notes.trim()}</span>}
                 </td>
               </tr>
             ))}

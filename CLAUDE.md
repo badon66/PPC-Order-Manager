@@ -59,6 +59,9 @@ otherwise. Rules in `src/lib/data/intake-logic.ts`, the write in
   priced, never in `computeTotals` or the roster tally. Keenan's order page
   and the factory sheet show them marked *Keep for Powerplay*. The leak test
   checks the public view carries no `keeper*`/`factory*` key.
+  Each keeper can carry a note (`KeeperJersey.notes`, 2026-12-18): a box under
+  the keeper on the form, shown on the factory's banner and roster row and on
+  Keenan's order page. Never the customer's.
 - **Section comments say who reads them** (Keenan, 2026-10-20). "Add comment"
   beside each form section's tick (`SectionCard`/`WizardFrame` in
   `order-form/shell.tsx`) stores one `Order.sectionComments[section]` with an

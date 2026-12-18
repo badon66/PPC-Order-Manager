@@ -736,6 +736,7 @@ export default async function OrderDetail({ params }: { params: Promise<{ id: st
                     <td className="py-2 text-amber-200">
                       {order.sets.length > 1 ? `Copy of the ${order.sets[k.setIndex]?.label ?? 'set'}. ` : ''}
                       Held at the facility for Powerplay.
+                      {k.notes?.trim() && <span className="mt-0.5 block whitespace-pre-wrap text-foreground">Note: {k.notes.trim()}</span>}
                     </td>
                   </tr>
                 ))}

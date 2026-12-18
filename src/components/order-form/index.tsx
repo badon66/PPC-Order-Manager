@@ -635,6 +635,16 @@ export function OrderForm({
                                     />
                                   </div>
                                 </div>
+                                {/* Notes for this keeper: yours and the factory's. Never on the customer's sheet. */}
+                                <textarea
+                                  className="mt-2 block w-full"
+                                  rows={2}
+                                  maxLength={500}
+                                  placeholder="Notes for the factory (optional) — e.g. for the showroom, add the sponsor patch"
+                                  aria-label={`Keeper ${n + 1} notes`}
+                                  value={k.notes ?? ''}
+                                  onChange={(e) => patchKeeper(k.id, { notes: e.target.value })}
+                                />
                               </div>
                             ))}
                           </div>

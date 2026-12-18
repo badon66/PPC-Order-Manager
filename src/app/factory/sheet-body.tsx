@@ -94,6 +94,11 @@ export function FactorySheetBody({
                     <span><span className="text-muted">Name</span> <span className="font-bold">{k.name.trim() || 'none'}</span></span>
                     <span><span className="text-muted">Size</span> <span className="font-bold">{sizeLabel(k.size) || '—'}</span></span>
                   </div>
+                  {k.notes?.trim() && (
+                    <p className="mt-2 whitespace-pre-wrap rounded border border-amber-400/40 bg-amber-400/10 px-2 py-1.5 text-sm">
+                      <span className="text-xs font-bold uppercase tracking-wide text-amber-300">Note from Powerplay: </span>{k.notes.trim()}
+                    </p>
+                  )}
                 </div>
               )),
             )}

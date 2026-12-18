@@ -645,6 +645,8 @@ export interface KeeperJersey {
   name: string;
   /** Jersey size. Defaults to the most common size on the roster. */
   size: string;
+  /** Anything about this one — who it's for, what to do with it. Keenan's and the factory's; never the customer's. Absent on keepers from before notes. */
+  notes?: string;
 }
 
 export interface OrderAsset {

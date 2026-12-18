@@ -134,6 +134,8 @@ function keeperLine(from: string | null | undefined, to: string | null | undefin
   const now = listLength(to);
   if (now === null) return 'Jerseys to keep for Powerplay changed — check the sheet';
   if (now === 0) return 'No extra jerseys to keep for Powerplay on this job any more';
+  // Same count: a number, size or note on one of them changed.
+  if (was === now) return `The ${now === 1 ? 'extra jersey' : `${now} extra jerseys`} kept for Powerplay changed (number, size or note) — check the sheet`;
   const n = `${now} EXTRA jersey${now === 1 ? '' : 's'}`;
   const before = was !== null && was > 0 && was !== now ? ` (was ${was})` : '';
   return `Make ${n} for Powerplay and KEEP ${now === 1 ? 'it' : 'them'} at the warehouse${before} — do NOT ship ${now === 1 ? 'it' : 'them'} with the team’s order. Numbers and sizes are on the sheet`;

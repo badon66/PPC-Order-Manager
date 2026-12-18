@@ -124,3 +124,19 @@ test('numberBlankSpares: fills only blank jersey spares, all different, around w
   assert.ok(out[0].number && out[3].number && out[0].number !== out[3].number);
   for (const n of [out[0].number, out[3].number]) assert.ok(!['7', '12'].includes(n));
 });
+
+test('a keeper can carry a note: new ones start blank, a typed one survives a count change, and it is the factory\'s only', async () => {
+  const { setKeeperCount } = await import('@/lib/keepers');
+  const { factoryViewOf, publicViewOf } = await import('@/lib/data/logic');
+  const { blankOrder } = await import('@/lib/order-utils');
+  let n = 0;
+  const ctx = { taken: new Set<string>(), size: 'Senior Large', newId: () => `k${++n}` };
+  let list = setKeeperCount([], 0, 1, ctx);
+  assert.equal(list[0].notes, '');
+  list = [{ ...list[0], notes: 'For the showroom wall' }];
+  list = setKeeperCount(list, 0, 2, ctx);
+  assert.deepEqual(list.map((k) => k.notes), ['For the showroom wall', '']);
+  const o = { ...blankOrder(), keeperJerseys: list };
+  assert.equal(factoryViewOf(o, [], []).keeperJerseys[0].notes, 'For the showroom wall');
+  assert.equal(JSON.stringify(publicViewOf(o, [], [])).includes('showroom'), false);
+});

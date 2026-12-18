@@ -332,7 +332,7 @@ function KeeperPicker({ order }: { order: QuickEditOrder }) {
         )}
       </div>
       {msg && <p className={`mt-1.5 text-xs font-semibold ${msg.ok ? 'text-emerald-300' : 'text-red-300'}`}>{msg.text}</p>}
-      {total > 0 && <p className="mt-1.5 text-xs text-muted">Each gets a free number and the team&apos;s most common size. Change either under Edit everything.</p>}
+      {total > 0 && <p className="mt-1.5 text-xs text-muted">Each gets a free number and the team&apos;s most common size. Change either, or add a note for the factory, under Edit everything.</p>}
     </div>
   );
 }

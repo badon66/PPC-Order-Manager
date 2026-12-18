@@ -64,7 +64,7 @@ export function setKeeperCount(
   for (let i = mine.length; i < n; i++) {
     const number = goodFreeNumber(taken, ctx.random);
     if (number) taken.add(number);
-    added.push({ id: ctx.newId(), setIndex, number, name: '', size: ctx.size });
+    added.push({ id: ctx.newId(), setIndex, number, name: '', size: ctx.size, notes: '' });
   }
   return [...others, ...mine, ...added];
 }
