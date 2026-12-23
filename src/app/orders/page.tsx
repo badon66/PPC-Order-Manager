@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { repo } from '@/lib/data';
+import { matchesSearch } from '@/lib/data/logic';
 import { computeTotals, playersDressed, shipToSummary } from '@/lib/order-utils';
 import { dueLabel, dueStatus, formatShort, today } from '@/lib/dates';
 import {
@@ -517,7 +518,16 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const now = today();
 
   // Archived orders are hidden from the board (the quick menu's Archive); `?archived=1` shows them instead.
-  const [everything, settings] = await Promise.all([repo.listOrders({ status: 'all', includeCompleted: true, search }), repo.getSettings()]);
+  /*
+   * EVERY order, searched or not (2026-12-23). The search used to be passed to
+   * this read, so the money panels, the stage counts and the factory strip
+   * were all worked out from the matches alone — search for one team and
+   * "Total sales" became that one order. A search only decides which CARDS
+   * show (`found`, below); every number on the page stays the whole board's.
+   */
+  const [everything, settings] = await Promise.all([repo.listOrders({ status: 'all', includeCompleted: true }), repo.getSettings()]);
+  // A search looks through everything: drafts, completed (any date), archived. No switch hides a match.
+  const found = search.trim() ? everything.filter((o) => matchesSearch(o, search)) : null;
   const prices = settings.salePrices;
   const showArchived = sp.archived === '1';
   const archivedCount = everything.filter((o) => o.archivedAt).length;
@@ -602,7 +612,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     return qs ? `/orders?${qs}` : '/orders';
   };
 
-  const shownList = [
+  const shownList = found ?? [
     ...all.filter((o) => (ACTIVE_STATUSES as string[]).includes(o.status)),
     ...(showDrafts ? all.filter((o) => statusBucket(o.status) === 'unfinalized') : []),
     ...(showCompleted ? completedInRange : []),
@@ -687,7 +697,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           <h1 className="text-2xl font-bold">Orders</h1>
           <p className="text-sm text-muted">
             {activeCount} live job{activeCount === 1 ? '' : 's'}
-            {search && ` matching “${search}”`}
+            {found && ` · ${found.length} found for “${search.trim()}”, from every stage (drafts, completed and archived included)`}
           </p>
         </div>
         <NewOrderButton label="+ New Order" />
@@ -842,8 +852,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         </div>
       )}
 
-      {/* Hidden while searching: `all` is then only the matches, and a part-total would mislead. */}
-      {!search && factoryMoney.length > 0 && (
+      {factoryMoney.length > 0 && (
         <Link href="/finances" className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-line bg-surface px-3 py-2 text-sm hover:border-ppc-gold/60">
           <span className="text-xs font-bold uppercase tracking-wide text-muted">🏭 Factory balance</span>
           <span>Due now <span className="font-bold tabular-nums text-ppc-gold">{usd(factoryOwed.dueNow)}</span></span>

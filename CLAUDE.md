@@ -562,6 +562,13 @@ waiting submission sets `declinedAt`/`declineReason`; nothing reaches the
 order, accept refuses it, the team's form starts from the order again and
 shows the reason (`DeclinedNote`). Pending means `!acceptedAt && !declinedAt`.
 
+**Searching the board only picks the cards** (2026-12-23). The page reads
+EVERY order and filters in the page (`found`, `matchesSearch`): the money
+panels, stage counts and factory strip are always the whole board's — the
+search used to go into the read, so one match became "Total sales". A search
+looks through every stage: drafts, completed (any date) and archived all
+show, whatever the switches say.
+
 **The board sorts** (`?sort=`): by stage (default), due soonest, biggest
 order, highest value, newest, oldest, recently updated, open notes. Enquiries
 and a pinned stage still lift to the top within any sort.
